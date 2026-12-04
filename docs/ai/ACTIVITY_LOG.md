@@ -805,3 +805,11 @@ Surveillance live faite avec un script temporaire (hors dépôt). Corrections : 
 - `tests/test_settings_form.py` : chaque champ passé par sa commande, valeur relue identique ; 519 tests réussis (après rebase sur les commits contrats). Rendu vérifié en capture (Chromium headless, port fermé) ; à confirmer dans l'overlay.
 - Rangement : docs IA déplacés de `uexinfo/docs/` vers `docs/INSTALL_LLAMA_SERVER.md` et `docs/ai/` (`PLAN_IA.md`, `PROMPT_CLAUDE_CODE`).
 
+
+## 2026-12-04 — aide des réglages complétée
+
+**Demandé :** « est-ce que l'aide est à jour de ces modifications ? » (commits du formulaire des réglages et des grilles `<nombre>x<taille>`).
+
+**Constaté :** grilles, `/config edit` et `_ALL_COMMANDS.md` déjà à jour ; manquaient dans `/help config` : `/config version live <X.Y>` et les clés pointées `gamelog.position`, `contracts.*`, `log.days`.
+
+**Fait :** `cli/commands/help.py` — ces entrées ajoutées avec leurs valeurs par défaut (aucune valeur changée) ; `/help ship` cite `/config edit ships`. 531 tests réussis.
