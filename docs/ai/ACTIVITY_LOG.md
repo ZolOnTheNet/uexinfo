@@ -813,3 +813,15 @@ Surveillance live faite avec un script temporaire (hors dépôt). Corrections : 
 **Constaté :** grilles, `/config edit` et `_ALL_COMMANDS.md` déjà à jour ; manquaient dans `/help config` : `/config version live <X.Y>` et les clés pointées `gamelog.position`, `contracts.*`, `log.days`.
 
 **Fait :** `cli/commands/help.py` — ces entrées ajoutées avec leurs valeurs par défaut (aucune valeur changée) ; `/help ship` cite `/config edit ships`. 531 tests réussis.
+
+## 2026-12-20 — Game.log de l'Alpha 5.0, fin des contrats
+
+**Demandé :** lire le nouveau Game.log, corriger le suivi des contrats, chercher d'autres informations utilisables.
+
+**Constaté :** en 5.0, « Contract Complete » n'est plus écrit : un contrat fini restait dans le chemin. Les titres à plus de deux paliers d'XP (« 50 / 500 / 1000 / 2000 / 4000 exp. ») étaient mal nettoyés. Les contrats en cours sont réannoncés à chaque connexion.
+
+**Fait :**
+- Identifiant du contrat (`MissionId`) lu dans les notifications et gardé (`Mission.game_id`) ; `<EndMission>` retire le bon contrat : terminé, échoué, abandonné, retiré par le jeu. Valable en 4.10 et en 5.0, même avec deux contrats au même titre. Pas de doublon à la reconnexion.
+- Titres : tous les paliers d'XP retirés.
+- GAMELOG_SPEC : section Alpha 5.0 et lignes encore à exploiter (destructions, partage, virements, équipage, livraisons faites).
+- 536 tests réussis ; pas encore essayé en jeu.

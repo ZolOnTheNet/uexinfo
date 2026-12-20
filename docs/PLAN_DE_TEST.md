@@ -77,6 +77,8 @@ Images de dépannage : les 30 dernières images lues sont dans `…\AppData\Loca
 | 4b.6 | Livrer le contrat en entier | « 📋 Contrat terminé : … — retiré du chemin » | `contrat : 📋 Contrat terminé` | |
 | 4b.7 | `/mission route fin` avec une destination (`/dest`) | Le chemin finit à la destination, durée comprise | réponse | |
 | 4b.8 | `/mission pris` | Contrats : à charger / à bord / livré | réponse | |
+| 4b.9 | Abandonner en jeu un contrat du chemin | « 📋 Contrat abandonné : … — retiré du chemin » | `contrat : 📋 Contrat abandonné` | |
+| 4b.10 | Quitter puis relancer le jeu avec un contrat en cours | Il reste dans `/mission pris`, une seule fois | — | |
 
 ## 5. Divers
 

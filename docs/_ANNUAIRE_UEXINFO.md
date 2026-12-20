@@ -255,7 +255,7 @@ uexinfo/                         (racine du dépôt)
 
 ## 🧪 **TESTS — `tests/`**
 
-Lancer : `pytest` (454 tests réussis au 2026-11-05).
+Lancer : `pytest` (536 tests réussis au 2026-12-20).
 
 | Fichier | Ce qui est testé |
 |---|---|
@@ -424,7 +424,7 @@ Lancer : `pytest` (454 tests réussis au 2026-11-05).
 | Fichiers suivis par git | 195 |
 | Fichiers Python du package `uexinfo/` | 101 |
 | Commandes (`@register`) | 25, toutes chargées |
-| Fichiers de tests | 34 (454 tests réussis au 2026-11-05) |
+| Fichiers de tests | 34 (536 tests réussis au 2026-12-20) |
 | Documents `docs/` | 37 (dont 14 dans `archive/`, 7 dans `ai/`) |
 
 ---

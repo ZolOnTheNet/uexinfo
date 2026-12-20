@@ -96,6 +96,15 @@ def _clean_notification(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().rstrip(":").strip()
 
 
+_RE_MISSION_ID = re.compile(r"MissionId: \[(?P<id>[0-9a-fA-F-]+)\]")
+
+
+def _mission_id(raw: str) -> dict:
+    """Identifiant du contrat en fin de notification (« MissionId: [uuid] »), ou {} (absent ou nul)."""
+    m = _RE_MISSION_ID.search(raw)
+    return {"mission_id": m["id"]} if m and m["id"].strip("0-") else {}
+
+
 def _fields(msg: str) -> dict:
     """Champs `cle[valeur]` d'une ligne → dict."""
     return {k: v for k, v in re.findall(r"(\w+)\[([^\]]*)\]", msg)}
@@ -251,7 +260,7 @@ RECOGNIZERS: tuple[Recognizer, ...] = (
     # « Contract Accepted/Shared/Complete/Failed », « New Objective » vérifiés 4.10 (2026-10-19).
     Recognizer("notification", "Added notification",
                re.compile(r'Added notification "(?P<text>(?:Contract Accepted|Contract Shared|Contract Failed|New Objective|Nouvelle mission|Nouvel objectif|Contract Complete|Contrat)[^"]*)"', re.I),
-               lambda m: (lambda t: (f"Mission : {t}", {"text": t}))(_clean_notification(m["text"])),
+               lambda m: (lambda t: (f"Mission : {t}", {"text": t, **_mission_id(m.string)}))(_clean_notification(m["text"])),
                True, strict=False),
     Recognizer("death", "<Actor Death>",
                re.compile(r"CActor::Kill: '(?P<victim>[^']+)'.*?killed by '(?P<killer>[^']+)'.*?damage type '(?P<dmg>[^']+)'"),

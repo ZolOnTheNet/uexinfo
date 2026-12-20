@@ -46,6 +46,7 @@ class Mission:
     source_raw: str | None = None  # Origine (fichier scan, clipboard, manual)
     notes: str | None = None
     scanned_at: float | None = None  # Unix timestamp du scan/import
+    game_id: str | None = None     # identifiant du contrat dans le Game.log (MissionId), gardé d'une connexion à l'autre
 
     @property
     def all_sources(self) -> list[str]:
@@ -92,6 +93,7 @@ class Mission:
             "source_raw":  self.source_raw,
             "notes":       self.notes,
             "scanned_at":  self.scanned_at,
+            "game_id":     self.game_id,
         }
 
     @classmethod
@@ -107,4 +109,5 @@ class Mission:
             source_raw=d.get("source_raw"),
             notes=d.get("notes"),
             scanned_at=d.get("scanned_at"),
+            game_id=d.get("game_id"),
         )

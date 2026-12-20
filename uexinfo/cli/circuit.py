@@ -6,7 +6,8 @@ pris — notification « Contract Accepted » du Game.log, ou bouton « Pris » 
 (D11). Le chemin (`rules/route_plan.py`) part de la position du joueur et compte le temps (vol,
 arrêts, manutention). L'avancement est gardé sur chaque objectif (`progress` : « picked »,
 « delivered ») : il avance à l'arrivée au prochain arrêt (Game.log) ou par `/mission route suivant`,
-et « Contract Complete / Failed » retire le contrat du chemin.
+et la fin du contrat le retire du chemin : `<EndMission>` (identifiant et résultat, seule trace en
+Alpha 5.0, où « Contract Complete » n'est plus écrit) ou « Contract Complete / Failed » (4.10).
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from uexinfo.names.places import node_ref, place_lookup, ref_node
 
 CIRCUIT_NAME = "Circuit du jour"
 _RE_NOTICE = re.compile(r"^\s*Contract (Accepted|Complete|Failed)\s*:\s*(.+)$", re.I)
-_RE_XP = re.compile(r"\s*\d[\d\s]*(?:/\s*\d[\d\s]*)?\s*exp\.?\s*$", re.I)
+_RE_XP = re.compile(r"\s*\d[\d\s]*(?:/\s*\d[\d\s]*)*exp\.?\s*$", re.I)      # « 50 / 500 / 1000 exp. »
 
 
 # ── Tableau des offres ────────────────────────────────────────────────────────
@@ -83,39 +84,87 @@ def _circuit_missions(ctx, voyage=None) -> list:
     return [m for m in (mm.get(str(i)) for i in v.mission_ids) if m]
 
 
-def _find_mission(ctx, title: str):
-    """Mission du voyage actif au titre `title` (pas encore livrée en entier) ; None sinon."""
+def _find_mission(ctx, title: str, game_id: str = ""):
+    """Contrat du voyage actif : par son identifiant du jeu ; sinon au titre `title`, parmi ceux dont
+    l'identifiant n'est pas connu (deux contrats peuvent avoir le même titre). None sans résultat."""
     from rapidfuzz import fuzz
     from uexinfo.ocr.contract_watch import _norm
+    missions = _circuit_missions(ctx)
+    if game_id:
+        for m in missions:
+            if m.game_id == game_id:
+                return m
+        missions = [m for m in missions if not m.game_id]
     t = _norm(title)
-    best = [(fuzz.ratio(t, _norm(m.name)), m) for m in _circuit_missions(ctx)]
+    best = [(fuzz.ratio(t, _norm(m.name)), m) for m in missions] if t else []
     best = [b for b in best if b[0] >= 88]
     return max(best, key=lambda b: b[0])[1] if best else None
 
 
-def contract_notice(ctx, text: str) -> str | None:
-    """Notification de contrat du Game.log → message pour la console (None : rien à dire)."""
+def _accepted(ctx) -> dict:
+    """Contrats annoncés pris pendant la session : identifiant du jeu → titre."""
+    d = getattr(ctx, "_contracts_accepted", None)
+    if d is None:
+        d = ctx._contracts_accepted = {}
+    return d
+
+
+def contract_notice(ctx, text: str, game_id: str = "") -> str | None:
+    """Notification de contrat du Game.log → message pour la console (None : rien à dire).
+    `game_id` : identifiant du contrat (MissionId), vide s'il n'est pas écrit."""
     parsed = notice_title(text)
     if not parsed:
         return None
     kind, title = parsed
-    if kind == "accepted":
-        known = _find_mission(ctx, title)
-        if known is not None and known.scanned_at and time.time() - known.scanned_at < 900 \
-                and not any(o.progress for o in known.objectives):
-            return None                         # déjà mis au chemin (bouton « Pris »)
-        offer = board(ctx).find(title, time.time())
-        if offer is None:
-            return (f"📋 Contrat pris : {title} — pas lu dans les offres, absent du chemin "
-                    "(ouvre l'offre en mode scan avant de la prendre, puis « Pris »).")
-        m, left = take_offer(ctx, offer, ask=False)
-        tail = f" Lieux à préciser : {', '.join(left)} (/mission lieux)." if left else ""
-        if not offer.legs:
-            tail += " Détail non lu : livraisons inconnues."
-        return f"📋 Contrat pris : {title} → mission #{m.id}, ajoutée au chemin (/mission route).{tail}"
-    m = _find_mission(ctx, title)
-    if m is None:
+    if kind != "accepted":
+        m = _find_mission(ctx, title, game_id)
+        return _close(ctx, m, kind) if m is not None else None
+    if game_id:
+        # à chaque connexion, le jeu annonce de nouveau les contrats en cours (même identifiant)
+        again = game_id in _accepted(ctx)
+        _accepted(ctx)[game_id] = title
+        if again:
+            return None
+    known = _find_mission(ctx, title, game_id)
+    if known is not None and game_id and known.game_id == game_id:
         return None
+    if known is not None and known.scanned_at and time.time() - known.scanned_at < 900 \
+            and not any(o.progress for o in known.objectives):
+        if game_id:
+            known.game_id = game_id
+            ctx.mission_manager.update(known)
+        return None                             # déjà mis au chemin (bouton « Pris »)
+    offer = board(ctx).find(title, time.time())
+    if offer is None:
+        return (f"📋 Contrat pris : {title} — pas lu dans les offres, absent du chemin "
+                "(ouvre l'offre en mode scan avant de la prendre, puis « Pris »).")
+    m, left = take_offer(ctx, offer, ask=False)
+    if game_id:
+        m.game_id = game_id
+        ctx.mission_manager.update(m)
+    tail = f" Lieux à préciser : {', '.join(left)} (/mission lieux)." if left else ""
+    if not offer.legs:
+        tail += " Détail non lu : livraisons inconnues."
+    return f"📋 Contrat pris : {title} → mission #{m.id}, ajoutée au chemin (/mission route).{tail}"
+
+
+# `<EndMission>` CompletionType → fin du contrat (« Abandon » : quitté par le joueur, jamais écrit
+# à une déconnexion ; « Deactivate » : retiré par le jeu, « Contract Withdrawn »)
+_ENDINGS = {"complete": "complete", "fail": "failed", "abandon": "abandoned", "deactivate": "withdrawn"}
+_END_WORD = {"complete": "terminé", "failed": "échoué", "abandoned": "abandonné", "withdrawn": "retiré par le jeu"}
+
+
+def contract_ended(ctx, game_id: str, completion: str) -> str | None:
+    """Fin d'un contrat (`<EndMission>` du Game.log) → message (None : contrat hors du chemin)."""
+    kind = _ENDINGS.get((completion or "").lower())
+    if not kind or not game_id:
+        return None
+    m = _find_mission(ctx, _accepted(ctx).pop(game_id, ""), game_id)
+    return _close(ctx, m, kind) if m is not None else None
+
+
+def _close(ctx, m, kind: str) -> str:
+    """Contrat fini : retiré du chemin et du tableau des offres (livré si « complete »)."""
     for o in m.objectives:
         o.progress = "delivered" if kind == "complete" else o.progress
     ctx.mission_manager.update(m)
@@ -127,8 +176,7 @@ def contract_notice(ctx, text: str) -> str | None:
         if o.mission_id == m.id:
             del b.offers[key]
     b.save()
-    word = "terminé" if kind == "complete" else "échoué"
-    return f"📋 Contrat {word} : {m.name} — retiré du chemin."
+    return f"📋 Contrat {_END_WORD[kind]} : {m.name} — retiré du chemin."
 
 
 # ── Chemin ────────────────────────────────────────────────────────────────────

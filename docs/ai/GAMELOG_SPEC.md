@@ -31,7 +31,7 @@ Encodage : UTF-8 en général, mais certaines lignes sont en **cp1252** (`Entr\x
 | Menu principal | `[CSessionManager::RequestFrontEnd] Started` | `RequestFrontEndReason="ProcessBootRequest"` (lancement) ou `"OnLobbyPostGameUnload"` (déconnexion) | V |
 | Shard | `<Join PU>` | `shard[…]` | V |
 | Zone / juridiction | `SHUDEvent_OnNotification` + `Added notification "Entered …"` | texte, « : » final retiré | V |
-| Notification de mission | `SHUDEvent_OnNotification` + « Contract Accepted: », « Contract Shared: », « Contract Complete: », « Contract Failed: », « New Objective: », « Nouvelle mission : », « Nouvel objectif : » | texte, balises `<EM4>…</EM4>` retirées ; `MissionId: [<uuid>]` en fin de ligne relie objectifs et contrat (non exploité) | V en anglais (2026-10-19) ; S en français |
+| Notification de mission | `SHUDEvent_OnNotification` + « Contract Accepted: », « Contract Shared: », « Contract Complete: », « Contract Failed: », « New Objective: », « Nouvelle mission : », « Nouvel objectif : » | texte, balises `<EM4>…</EM4>` retirées ; `MissionId: [<uuid>]` en fin de ligne relie objectifs et contrat : suit un contrat pris jusqu'à sa fin (`cli/circuit.py`) ; même identifiant réannoncé « Contract Accepted » à chaque connexion. **5.0 : « Contract Complete » n'est plus écrit** (le titre seul, 10 fins sur 10) | V en anglais (2026-10-19) ; S en français |
 | Départ de route QT | `Projected Start Location is X for route to destination` | lieu en clair | V |
 | Cible QT | `Player has selected point <ID> as their destination` | ID interne (`LOC_rs_ext_stan-magnus_jp1`, `rs_ext_nyx-pyro_jp1`), **vaisseau** dans le segment `| <MODELE>_<id>[id]|` | V |
 | Noms de route | `routing from A to B` | origine, destination en clair | V |
@@ -45,7 +45,7 @@ Encodage : UTF-8 en général, mais certaines lignes sont en **cp1252** (`Entr\x
 | Achat de marchandise | `SendCommodityBuyRequest` | `shopName[…]`, `price[…]`, `quantity[N]` ou `quantity[N cSCU]`, `resourceGUID[…]` | S (unité à confirmer) |
 | Vente de marchandise | `SendCommoditySellRequest` | idem | S |
 | Achat d'objet | `SendStandardItemBuyRequest` | `shopName[…]`, `client_price[…]`, `itemName[…]`, `quantity[…]` | S |
-| Fin de mission | `<EndMission>` `Ending mission for player. MissionId[…] Player[…] PlayerId[…] CompletionType[Complete] Reason[Mission Ended]` | identifiant, type de fin | V (2026-10-19) |
+| Fin de mission | `<EndMission>` `Ending mission for player. MissionId[…] Player[…] PlayerId[…] CompletionType[Complete] Reason[Mission Ended]` | identifiant, type de fin (`Complete`, `Fail`, `Abandon` = quitté par le joueur, jamais à une déconnexion, `Deactivate` = retiré par le jeu) ; retire le contrat du chemin | V (2026-10-19, 5.0 le 2026-12-20) |
 | Crash | `<FatalCollision>` `Fatal Collision occured for vehicle <MODELE>_<id> [Part: …, Zone: <zone>, PlayerPilot: 1]` | modèle, zone | V (35 fois sur 317 logs) |
 | Mort en vaisseau détruit | `<[ActorState] Dead>` `Actor '<pseudo>' [geid] ejected from zone … due to previous zone being in a destroyed vehicle` | pseudo | V (39 fois, toujours cette forme) |
 | À terre ou mort | `<Adding non kept item [CSCActorCorpseUtils::PopulateItemPortForItemRecoveryEntitlement]> Item 'body_…'` | — ; une ligne par objet, seule `body_` compte. Suivie d'une apparition (12 à 33 s) = mort confirmée | V (83 fois) |
@@ -108,3 +108,14 @@ Table et règles : `uexinfo/gamelog/places.py`. Noms relevés en associant un co
 - **Réveil** : entrée de zone (`Landing [0] -> [n]. Location [0] -> [85446772]`) puis `Spawned!` quelques ms après, **sans** `CLoadingScreenComponent::Enter` depuis l'apparition précédente (la connexion en a toujours un). 9 morts sur 9 réveillées à Seraphim (`RR_CRU_LEO`).
 - **Arena Commander** : `Dead` et réapparitions aussi, mais pas de `<Join PU>` depuis le dernier `RequestFrontEnd`.
 - **Erreur 30000** : `<Channel Process Disconnection> cause=30000 reason="CNetChannel::InactivityTimerCallback connection has timed out (timeSinceRecv 30.0 > net_inactivitytimeout 30.0)"`, puis `RequestFrontEnd … OnLobbyPostGameUnload` et `<Error Popup Opened> errorCode=30000`. Serveur muet 30 s.
+
+## Alpha 5.0 (build 13468618, 3 sessions des 19 et 20/12/2026)
+
+Aucun reconnaisseur en échec (`audit`). Lignes utiles, pas encore exploitées (toutes déjà écrites en 4.10) :
+
+- `<Vehicle Destroyed>` `Vehicle '<MODELE>_<id>' … class '<MODELE>' (owner player [id], …) destroyed: reason [Combat|Collision|SelfDestruct|…] level [0] -> [2] … killer '<pseudo ou PNJ>' [id]` : remplace `<Vehicle Destruction>` (jamais vu) ; donne aussi le pseudo **et** le numéro des joueurs.
+- `<MissionShared>` `ownerId[…] - missionId[…]` : qui a partagé le contrat (même identifiant que « Contract Accepted »).
+- « You sent <pseudo>: » / « <pseudo> has sent you: », montant « 454,000 aUEC » sur la **ligne suivante** : virements entre joueurs (le solde estimé les ignore).
+- « New Member Joined » / « Member Left », ligne suivante « <pseudo> has joined the channel '<vaisseau> : <propriétaire>' » : équipage à bord.
+- « Objective Complete: Deliver 6/6 SCU of <marchandise> to <lieu> » : livraison faite (vu en 4.10, pas encore en 5.0, faute de transport).
+- Nouveau en 5.0, sans usage prévu : `<Claim request sent>` / `<RmTokenResponseClaim>` (assurance, identifiant du vaisseau seulement), `<CMapDisplayStarMap::CancelQuantumRoute>`.

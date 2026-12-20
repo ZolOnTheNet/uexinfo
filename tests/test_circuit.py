@@ -130,3 +130,57 @@ def test_commands_print_the_route(ctx):
     assert "à charger" in out
     assert "Seraphim" in out and "Port Tressler" in out and "⏱" in out
     assert o.mission_id and ctx.mission_manager.get(str(o.mission_id)).objectives[0].progress == "picked"
+
+
+def test_notice_title_strips_every_xp_tier():
+    from uexinfo.cli.circuit import notice_title
+    assert notice_title("Contract Accepted: [BP] Junior Rank - Direct Medium Cargo Haul "
+                        "50 / 500 / 1000 / 2000 / 4000 exp.") == \
+        ("accepted", "Junior Rank - Direct Medium Cargo Haul")
+
+
+def _take(ctx, title, reward, game_id):
+    from uexinfo.cli import circuit
+    o = offer(title, reward, [("Carbon", 16, SERAPHIM, TRESSLER)])
+    ctx.offers_board.offers[o.key] = o
+    assert "mission #" in circuit.contract_notice(ctx, f"Contract Accepted: {title}", game_id)
+    return ctx.mission_manager.get(str(o.mission_id))
+
+
+def test_end_mission_closes_the_right_contract(ctx):
+    """Alpha 5.0 : plus de « Contract Complete », seulement <EndMission> et l'identifiant."""
+    from uexinfo.cli import circuit
+    a = _take(ctx, "Rookie Rank - Direct Medium Cargo Haul", 48_000, "id-a")
+    b = _take(ctx, "Rookie Rank - Direct Medium Cargo Haul", 61_000, "id-b")
+    assert (a.game_id, b.game_id) == ("id-a", "id-b")
+    v = ctx.voyage_manager.get_active()
+    assert "terminé" in circuit.contract_ended(ctx, "id-b", "Complete")
+    assert v.mission_ids == [a.id]
+    # 4.10 écrit aussi « Contract Complete » : l'autre contrat au même titre reste
+    assert circuit.contract_notice(ctx, "Contract Complete: Rookie Rank - Direct Medium Cargo Haul", "id-b") is None
+    assert v.mission_ids == [a.id]
+    assert "abandonné" in circuit.contract_ended(ctx, "id-a", "Abandon")
+    assert v.mission_ids == []
+    assert circuit.contract_ended(ctx, "inconnu", "Complete") is None
+
+
+def test_reconnection_does_not_take_again(ctx):
+    """À la connexion, le jeu annonce de nouveau les contrats en cours (même identifiant)."""
+    from uexinfo.cli import circuit
+    m = _take(ctx, "Contrat A", 60_000, "id-a")
+    m.scanned_at -= 7200
+    m.objectives[0].progress = "picked"
+    ctx._contracts_accepted = {}                                    # uexinfo relancé
+    assert circuit.contract_notice(ctx, "Contract Accepted: Contrat A", "id-a") is None
+    assert ctx.voyage_manager.get_active().mission_ids == [m.id]
+
+
+def test_button_then_notice_links_the_game_id(ctx):
+    from uexinfo.cli import circuit
+    o = offer("Contrat A", 60_000, [("Gold", 24, SERAPHIM, TRESSLER)])
+    ctx.offers_board.offers[o.key] = o
+    m, _ = circuit.take_offer(ctx, o, ask=False)
+    assert circuit.contract_notice(ctx, "Contract Accepted: Contrat A", "id-a") is None
+    assert m.game_id == "id-a"
+    from uexinfo.models.mission import Mission
+    assert Mission.from_dict(m.to_dict()).game_id == "id-a"

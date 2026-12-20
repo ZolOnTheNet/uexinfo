@@ -111,6 +111,17 @@ def test_mission_end_real_line():
     assert ev.data == {"mission_id": "7cb9a79d-cb89-4499-b912-77f7710106cd", "completion": "Complete"}
 
 
+def test_notification_carries_the_mission_id():
+    """Identifiant du contrat en fin de ligne (forme 4.10 et 5.0) ; identifiant nul ignoré."""
+    line = ('<2026-12-20T14:27:18.408Z> [Notice] <SHUDEvent_OnNotification> Added notification '
+            '"Contract %s: Combat Gauntlet - Scenario #7: " [85] to queue. New queue size: 2, '
+            'MissionId: [%s], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]')
+    uid = "9a954da3-5af3-4a04-9c98-5205229f4c38"
+    a, b = recognize_all([line % ("Accepted", uid), line % ("Shared", "00000000-0000-0000-0000-000000000000")])
+    assert a.data == {"text": "Contract Accepted: Combat Gauntlet - Scenario #7", "mission_id": uid}
+    assert "mission_id" not in b.data
+
+
 def test_contract_failed_notification():
     """Vraie ligne (2026-10-19, « Defend Ship » échoué)."""
     ev = recognize_all([

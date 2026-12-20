@@ -2117,11 +2117,14 @@ class OverlayServer:
         self._wallet.feed(events)
         # contrats pris / terminés / échoués : chemin des livraisons (cli/circuit.py)
         for ev in events:
-            if ev.kind != "notification":
+            if ev.kind not in ("notification", "mission_end"):
                 continue
             try:
-                from uexinfo.cli.circuit import contract_notice
-                msg = contract_notice(self.ctx, ev.data.get("text", ""))
+                from uexinfo.cli.circuit import contract_ended, contract_notice
+                game_id = ev.data.get("mission_id", "")
+                msg = (contract_ended(self.ctx, game_id, ev.data.get("completion", ""))
+                       if ev.kind == "mission_end"
+                       else contract_notice(self.ctx, ev.data.get("text", ""), game_id))
             except Exception as e:
                 _applog.warning("contrat du Game.log non traité : %s", e)
                 msg = None
