@@ -101,6 +101,9 @@ DEFAULT: dict = {
         "install_path_ptu":  "",   # idem pour le build PTU, optionnel
         "enabled": "off",          # activer le tail de Game.log (zone/connexion/spawn) — on|off
         "position": "auto",        # à une arrivée : auto (position suivie) | propose (bandeau) | off
+        # Télémétrie du jeu (5.0+, 127.0.0.1:2942), en lecture seule : lieu, oxygène, contrat suivi.
+        # Il faut aussi « Game Telemetry » activée dans les options du jeu — on|off
+        "telemetry": "on",
     },
     "log": {
         # Journal du programme (commandes, boutons, réponses, évènements) : un fichier par jour
@@ -121,6 +124,10 @@ DEFAULT: dict = {
         "read_on_click": "on",     # lire aussi après chaque clic (attente de l'animation, ≤ 3 s) — on|off
         # Meilleur lot : lieux de livraison distincts au plus (0 = sans limite) ; /mission offres lot dest N
         "lot_destinations": 0,
+        # Meilleur lot : un contrat par lieu de livraison (contrats déjà pris compris). Contourne le
+        # bug Alpha 5.0 STARC-226529 : plusieurs contrats vers la même destination ⇒ l'ascenseur de
+        # fret refuse toute la livraison — on|off (off quand CIG l'aura corrigé)
+        "lot_one_per_destination": "on",
         # Chemin des contrats pris (/mission route) : minutes comptées par arrêt (atterrir,
         # hangar, décoller), en plus du vol et du chargement (8 SCU par 25 s)
         "stop_minutes": 3,

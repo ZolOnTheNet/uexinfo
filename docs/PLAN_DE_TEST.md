@@ -80,6 +80,21 @@ Images de dépannage : les 30 dernières images lues sont dans `…\AppData\Loca
 | 4b.9 | Abandonner en jeu un contrat du chemin | « 📋 Contrat abandonné : … — retiré du chemin » | `contrat : 📋 Contrat abandonné` | |
 | 4b.10 | Quitter puis relancer le jeu avec un contrat en cours | Il reste dans `/mission pris`, une seule fois | — | |
 
+## 4c. Fenêtre Contrats
+
+| # | Faire | Attendu | Trace | Résultat |
+|---|---|---|---|---|
+| 4c.1 | Bouton **Fenêtre** (encart Offres) — ou thème Missions › « Fenêtre Contrats » — ou `/mission fenetre` | Fenêtre « UEXInfo — Contrats » à part, toujours devant, onglets Offres / Lot / Chemin | `commande (…) : /mission fenetre` | |
+| 4c.2 | La poser à côté de la liste des contrats du jeu, puis lire des offres (F9) | Le tableau se remplit à chaque lecture, sans être lu avec la liste du jeu | — | |
+| 4c.3 | Clic sur un titre de colonne (¤, SCU, ¤/SCU, Reste) ; clic sur une ligne | Tri ; détail de l'offre (livraisons, raison si hors du lot) | — | |
+| 4c.4 | Case **Lot** d'une offre : ☐ → 📌 → ✖ → ☐ | Commande `/mission offres garder|exclure|auto N` dans la fenêtre principale ; onglet Lot recalculé | `commande (fenêtre Contrats)` | |
+| 4c.5 | Changer de vaisseau (liste) et de plafond (∞ 1 2 3) | `/ship set …`, `/config contracts.lot_destinations N` ; soute et lot à jour | idem | |
+| 4c.6 | Bouton **Pris** (ou accepter l'offre en jeu) | « ✔ pris » ; onglet Chemin rempli | `contrat : 📋 Contrat pris` | |
+| 4c.7 | Onglet Chemin : **Arrêt fait, suivant** ; arriver au premier arrêt | Chemin avancé, sans commande à taper | `chemin : ✔ Arrêt fait` | |
+| 4c.8 | Masquer la fenêtre principale (raccourci) puis cliquer dans la fenêtre Contrats | Les clics marchent ; la sortie est dans la fenêtre principale | — | |
+| 4c.9 | Fermer uexinfo fenêtre Contrats ouverte, relancer | Elle se rouvre à la même place | — | |
+| 4c.10 | Lire deux offres vers la même station ; bouton **1 contrat/lieu** allumé puis éteint | Allumé : une seule des deux dans le lot (l'autre écartée, « un contrat par destination »), et aucune vers le lieu d'un contrat déjà pris ; éteint : les deux si elles tiennent | `/config contracts.lot_one_per_destination on\|off` | |
+
 ## 5. Divers
 
 | # | Faire | Attendu | Trace | Résultat |
@@ -88,3 +103,4 @@ Images de dépannage : les 30 dernières images lues sont dans `…\AppData\Loca
 | 5.2 | Un bouton du mode souris, puis la même commande tapée | Même résultat | `commande (bouton …)` puis `commande (saisie)` | |
 | 5.3 | `/mission offres aide` — ou thème Missions › « Aide des offres » | Déroulé de la moisson, commandes, réglages | réponse | |
 | 5.4 | Lendemain : le journal de la veille est renommé `uexinfo.log.AAAA-MM-JJ` | 7 jours gardés | — | |
+| 5.5 | Jeu lancé, « Game Telemetry » activée : `/game telemetrie` — ou Jeu › Télémétrie | « connectée », lieu, solde, oxygène, contrat suivi ; `/game telemetrie off` puis `on` : arrêt puis reprise | réponse | |

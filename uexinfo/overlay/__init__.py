@@ -115,6 +115,17 @@ def _load_html(port: int, token: str = "") -> str:
     return html.replace("__WS_PORT__", str(port)).replace("__WS_TOKEN__", token)
 
 
+CONTRACTS_TITLE = "UEXInfo — Contrats"
+
+
+def _load_contracts_html(port: int, token: str = "", tab: str = "") -> str:
+    """Page de la fenêtre Contrats (`static/contracts.html`) avec port, jeton et onglet de départ."""
+    from pathlib import Path
+    html = (Path(__file__).parent / "static" / "contracts.html").read_text(encoding="utf-8")
+    tab = tab if tab in ("offres", "lot", "chemin") else "offres"
+    return html.replace("__WS_PORT__", str(port)).replace("__WS_TOKEN__", token).replace("__TAB__", tab)
+
+
 class _WindowApi:
     """API JS exposée à PyWebView pour déplacer la fenêtre frameless."""
 
@@ -590,6 +601,80 @@ def run_overlay(hotkey: str | None = None, port: int | None = None) -> None:
     # Enregistrer la sauvegarde géométrie sur l'api (appelée aussi après resize)
     api.on_save_geometry = _save_geometry
 
+    # ── Fenêtre Contrats (/mission fenetre) : offres, meilleur lot, chemin ─────
+    _cw: dict = {"win": None}
+
+    def _contracts_geometry(win) -> None:
+        """Position et taille de la fenêtre Contrats → [overlay] contracts_x, _y, _width, _height."""
+        try:
+            x, y = win.x, win.y
+            if sys.platform == "win32":
+                import ctypes.wintypes as _wt
+                hwnd = ctypes.windll.user32.FindWindowW(None, CONTRACTS_TITLE)
+                if hwnd:
+                    r = _wt.RECT()
+                    ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
+                    x, y = r.left, r.top
+            ov = server.ctx.cfg.setdefault("overlay", {})
+            if x is not None and y is not None:
+                ov["contracts_x"], ov["contracts_y"] = int(x), int(y)
+            if win.width and win.width > 50 and win.height and win.height > 50:
+                ov["contracts_width"], ov["contracts_height"] = int(win.width), int(win.height)
+        except Exception as e:
+            print(f"[overlay] Géométrie de la fenêtre Contrats non lue : {e}", flush=True)
+
+    def contracts_window(tab: str = "", close: bool = False) -> str:
+        """Ouvre la fenêtre Contrats (ou la ramène devant, sur l'onglet `tab`), ou la ferme."""
+        import json as _json
+        ov = server.ctx.cfg.setdefault("overlay", {})
+        win = _cw["win"]
+        if close:
+            if win is None:
+                return "Fenêtre Contrats déjà fermée."
+            win.destroy()
+            return "Fenêtre Contrats fermée."
+        if win is not None:
+            for act in ("show", "restore"):
+                try:
+                    getattr(win, act)()
+                except Exception:
+                    pass
+            if tab:
+                win.evaluate_js(f"showTab({_json.dumps(tab)})")
+            return "Fenêtre Contrats affichée."
+        win = webview.create_window(
+            title=CONTRACTS_TITLE,
+            html=_load_contracts_html(port, server.token, tab),
+            on_top=True,
+            width=int(ov.get("contracts_width", 780)),
+            height=int(ov.get("contracts_height", 560)),
+            x=ov.get("contracts_x"),
+            y=ov.get("contracts_y"),
+            min_size=(420, 260),
+            background_color="#0A0C12",
+        )
+
+        def _closing():
+            """Fermée par le joueur : place gardée, pas rouverte au prochain lancement."""
+            _contracts_geometry(win)
+            ov["contracts_open"] = False
+            _settings.save(server.ctx.cfg)
+
+        def _closed():
+            """Fenêtre détruite : la prochaine ouverture en crée une nouvelle."""
+            _cw["win"] = None
+
+        win.events.closing += _closing
+        win.events.closed += _closed
+        _cw["win"] = win
+        ov["contracts_open"] = True
+        _settings.save(server.ctx.cfg)
+        return "Fenêtre Contrats ouverte : déplace-la où tu veux, elle garde sa place."
+
+    server.ctx.contracts_window = contracts_window
+    if ov_cfg.get("contracts_open"):
+        contracts_window()                       # ouverte à la dernière fermeture d'uexinfo
+
     def _shutdown():
         """Arrêt complet : enregistre géométrie et graphe, coupe le raccourci, puis termine le processus.
 
@@ -601,6 +686,8 @@ def run_overlay(hotkey: str | None = None, port: int | None = None) -> None:
         _watchdog = threading.Timer(3.0, lambda: os._exit(0))
         _watchdog.daemon = True
         _watchdog.start()
+        if _cw["win"] is not None:
+            _contracts_geometry(_cw["win"])   # enregistrée avec la principale (même config)
         _save_geometry()   # ← EN PREMIER, pendant que la fenêtre existe encore
         if listener is not None:
             listener.stop()

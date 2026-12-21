@@ -9,6 +9,7 @@
   /game stop               Arrêter le suivi en direct
   /game replay <fichier>   Rejouer un autre fichier (ex: logbackups\\…)
   /game extract            Extrait anonymisé (un exemple par catégorie) à me transmettre
+  /game telemetrie [on|off]  Télémétrie du jeu en direct, lecture seule (lieu, oxygène, contrat suivi…)
 
 Formats et confiance : docs/ai/GAMELOG_SPEC.md — « (?) » = format à confirmer.
 """
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from uexinfo.cli.commands import register
 from uexinfo.display import colors as C
-from uexinfo.display.formatter import console, print_error, print_ok, print_warn, section
+from uexinfo.display.formatter import console, fmt_auec, print_error, print_ok, print_warn, section
 from uexinfo.gamelog.events import audit, recognize
 from uexinfo.gamelog.follow import game_log_path, read_lines, tail_lines
 from uexinfo.gamelog.lines import is_spam, parse_line
@@ -160,11 +161,110 @@ def _extract(lines: list[str], ctx) -> None:
     console.print(f"  [{C.DIM}]Pseudo remplacé par JOUEUR. Relis le fichier avant de le partager.[/{C.DIM}]")
 
 
+_TELEMETRY_SUBS = ("telemetrie", "télémétrie", "telemetry", "tele", "télé")
+_TELE_STATE = {"connected": "connectée", "connecting": "connexion…", "waiting": "en attente",
+               "off": "arrêtée", "unavailable": "indisponible", "error": "erreur"}
+_LOCOMOTION = {"on_foot": "à pied", "eva": "en EVA", "seated": "assis"}
+
+
+def _pct(v: float | None) -> str:
+    return "?" if v is None else f"{v * 100:.0f} %"
+
+
+def _show_telemetry(args: list[str], ctx) -> None:
+    """/game telemetrie [on|off] — ce que le jeu envoie en direct (lecture seule)."""
+    from uexinfo.config import settings
+    from uexinfo.telemetry.client import enabled, ensure_client
+
+    arg = args[0].lower() if args else ""
+    if arg in ("on", "off"):
+        ctx.cfg.setdefault("gamelog", {})["telemetry"] = arg
+        settings.save(ctx.cfg)
+        if arg == "on":
+            ensure_client(ctx)
+            print_ok("Télémétrie activée : connexion au jeu (127.0.0.1:2942).")
+        else:
+            client = getattr(ctx, "telemetry", None)
+            if client is not None:
+                client.stop()
+            print_ok("Télémétrie arrêtée.")
+        return
+    if arg:
+        print_error("Usage : /game telemetrie [on|off]")
+        return
+
+    client = getattr(ctx, "telemetry", None)
+    if client is None and enabled(ctx.cfg):
+        client = ensure_client(ctx)
+    section("Télémétrie du jeu (lecture seule)")
+    if client is None:
+        console.print(f"  [{C.DIM}]Arrêtée — /game telemetrie on[/{C.DIM}]")
+        return
+    st = client.status()
+    age = f", dernière trame il y a {st['age_s']} s" if st["age_s"] is not None else ""
+    colour = C.SUCCESS if st["state"] == "connected" else C.WARNING
+    console.print(f"  [{colour}]{_TELE_STATE.get(st['state'], st['state'])}[/{colour}]"
+                  f"  [{C.DIM}]{st['text']}{age}[/{C.DIM}]")
+    s = client.latest()
+    if s is None:
+        if st["state"] != "connected":
+            console.print(f"  [{C.DIM}]Le jeu doit tourner, avec « Game Telemetry » activée dans ses options"
+                          f" (Comms, FOIP, VR & Head Tracking).[/{C.DIM}]")
+        return
+
+    def row(label: str, value: str) -> None:
+        console.print(f"  [{C.LABEL}]{label:<16}[/{C.LABEL}]{value}")
+
+    if s["game"] != "in_game":
+        row("Jeu", {"front_end": "menu principal", "loading": "chargement"}.get(s["game"], s["game"] or "?"))
+    places = [name for pid, name in s["places"] if not pid.endswith("Star")]
+    if places:
+        row("Lieu", " › ".join(places))
+    if s["jurisdiction"] or s["armistice"]:
+        row("Juridiction", s["jurisdiction"] + ("  (zone d'armistice)" if s["armistice"] else ""))
+    who = _LOCOMOTION.get(s["locomotion"], s["locomotion"])
+    if s["vehicle"]:
+        who = f"{who} — {s['vehicle']}" if who else s["vehicle"]
+    if who:
+        row("Joueur", who)
+    if s["balance"] is not None:
+        row("Solde", fmt_auec(s["balance"]))
+    if s["oxygen"] is not None:
+        air = {True: "oui", False: f"[{C.LOSS}]non[/{C.LOSS}]", None: "?"}[s["breathable"]]
+        row("Oxygène", f"{_pct(s['oxygen'])}  ·  air respirable sans casque : {air}")
+    if s["health"] is not None and s["health"] < 0.995:
+        row("Santé", _pct(s["health"]))
+    if s["crime_stat"]:
+        row("CrimeStat", str(s["crime_stat"]))
+    qt = s["qt"]
+    if qt and qt["state"] in ("aligning", "traveling", "cooldown"):
+        txt = {"aligning": "alignement", "traveling": "en saut", "cooldown": "refroidissement"}[qt["state"]]
+        if qt["destination"]:
+            txt += f" → {qt['destination']}"
+        if qt["eta_s"] is not None:
+            txt += f"  ({qt['eta_s']:.0f} s)"
+        row("Saut quantique", txt)
+    c = s["contract"]
+    if c and c.get("title"):
+        row("Contrat suivi", c["title"])
+        if c.get("objective"):
+            row("", c["objective"])
+        if c.get("ends_at_ms"):
+            row("", f"fin {datetime.fromtimestamp(c['ends_at_ms'] / 1000):%d/%m %H:%M}")
+    evs = client.recent_events()[-5:]
+    if evs:
+        row("Événements", "  ·  ".join(f"{datetime.fromtimestamp(t):%H:%M:%S} {e}" for t, e in evs))
+
+
 @register("game", "gamelog", "jeu")
 def cmd_game(args: list[str], ctx) -> None:
-    """/game [events | tail | find | stats | live | stop | replay | extract] — lecteur du Game.log."""
+    """/game [events | tail | find | stats | live | stop | replay | extract | telemetrie] — lecteur du Game.log."""
     sub = args[0].lower() if args else ""
     rest = args[1:]
+
+    if sub in _TELEMETRY_SUBS:
+        _show_telemetry(rest, ctx)
+        return
 
     if sub in ("stop", "arret", "arrêt"):
         ctx._game_live = {"stop": True}

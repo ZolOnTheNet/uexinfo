@@ -5,7 +5,7 @@
 > Pour « qu'est-ce qui a été fait et quand », voir `docs/ai/ACTIVITY_LOG.md`. Pour les règles métier validées, voir `docs/ai/DECISIONS.md`.
 >
 > **Maintenance :** à chaque création, suppression, déplacement ou changement de rôle d'un fichier, mettre à jour la ligne correspondante, puis la date ci-dessous.
-> Dernière mise à jour : **2026-11-26** (223 fichiers suivis par git).
+> Dernière mise à jour : **2026-12-21** (236 fichiers suivis par git).
 
 **Légende des statuts :**
 ✅ à jour, c'est une référence · ⚠️ en partie dépassé, à vérifier contre le code · 🗄️ historique (décrit un état passé) · 💀 code mort (jamais importé) · 🔒 local, hors git
@@ -30,6 +30,7 @@
 | **Prix fusionnés UEX + scans joueur** | `uexinfo/cache/data_manager.py` |
 | **Règles métier (stock, risque, versions)** | `uexinfo/rules/` + `docs/ai/DECISIONS.md` |
 | **Lire le Game.log** | `uexinfo/gamelog/` + `docs/ai/GAMELOG_SPEC.md` |
+| **Télémétrie du jeu (5.0+, gRPC)** | `uexinfo/telemetry/` (`/game telemetrie`) |
 | **OCR des captures d'écran** | `uexinfo/ocr/engine.py` |
 | **Contrats du mobiGlas (`/mission offres`)** | `uexinfo/ocr/contract_list.py` + `uexinfo/cache/contract_catalog.py` |
 | **Offres lues au clic (encart Offres)** | `uexinfo/ocr/contract_watch.py` |
@@ -61,6 +62,7 @@ uexinfo/                         (racine du dépôt)
 │   ├── names/                   ← résolveur de noms unique (D6)
 │   ├── rules/                   ← règles métier pures et testées
 │   ├── gamelog/                 ← lecture du Game.log de Star Citizen
+│   ├── telemetry/               ← télémétrie du jeu en direct (gRPC local), lecture seule
 │   ├── ocr/                     ← Tesseract, log SC-Datarunner, captures
 │   ├── models/                  ← dataclasses métier (joueur, voyage, réseau…)
 │   ├── location/                ← index des lieux pour la complétion @lieu
@@ -89,11 +91,13 @@ uexinfo/                         (racine du dépôt)
 | `__main__.py` | Point d'entrée unique : ouvre le journal, vérifie les dépendances (webview, pynput, websockets), lance l'overlay. |
 | `applog.py` | Journal du programme : un fichier par jour dans `<données uexinfo>/logs`, gardé `[log] days` jours (7) ; commandes tapées ou boutons cliqués, réponses en texte, évènements du jeu, lectures du mode scan. |
 | `overlay/__init__.py` | Fenêtre PyWebView transparente, raccourcis clavier globaux (Win32 RegisterHotKey avec modificateurs, pynput hors Windows ; `start_hotkey` pour les autres modules), presse-papiers, remplacement d'une instance déjà lancée, `run_overlay()`. |
+| `overlay/contracts_view.py` | Fenêtre Contrats : état envoyé à sa page (message `contracts` : offres numérotées comme `/mission offres prendre N`, meilleur lot, chemin des contrats pris) et liste des commandes que la page peut faire exécuter (`allowed`). |
 | `overlay/auth.py` | Garde-fous du serveur WebSocket : jeton de connexion de l'instance (aussi écrit dans `overlay.token`, dossier de config), extensions que `open_file` peut ouvrir (images). |
 | `overlay/menus.py` | Mode souris : modes (console, mixte, souris) et catalogue des boutons envoyé à la page (message `menus`) ; chaque bouton envoie une commande existante. |
 | `overlay/settings_form.py` | Réglages en formulaire : onglets, champs, mots-clés permis avec leur explication ; chaque champ s'enregistre par la commande `/config`, `/auto` ou `/ship` existante (messages `settings_schema`, `settings`, `settings_set`, `settings_ship`). Seuls les réglages lus par le code y figurent. |
 | `overlay/server.py` | Serveur WebSocket : reçoit les commandes de la page, les exécute, renvoie le HTML ; complétion, statut, confirmation des scans, suivi Game.log. Importe toutes les commandes. |
 | `overlay/static/index.html` | L'interface (HTML + CSS + JS, ~4 400 lignes) : console, complétion, menus, mots cliquables (référence `#type:id` au clic, D11), formulaires de scan. |
+| `overlay/static/contracts.html` | Page de la fenêtre Contrats (`/mission fenetre`), fenêtre PyWebView à part et déplaçable : onglets Offres (tri, détail, case du lot ☐ 📌 ✖, bouton Pris), Lot et Chemin ; vaisseau et plafond de destinations. Connectée au serveur avec `w=contracts` ; chaque clic part en commande vers la fenêtre principale (`run_cmd`). |
 | `overlay/static/menu.js` | Panneau de boutons du mode souris : thèmes, chemin cliquable, groupes, bouton de mode. Inséré dans la page par `_load_html`. |
 | `overlay/static/menu.css` | Styles du panneau de boutons (libellés longs, courts ou icônes selon la largeur). Inséré par `_load_html`. |
 | `overlay/static/settings.js` | Tiroir des réglages, qui arrive de la droite (⚙, `/config edit`) : onglets, listes déroulantes mot-clé + explication, flotte (clic : fiche du vaisseau, double-clic : vaisseau actif ; ajout avec liste de suggestions ↑↓/Entrée, sans `<datalist>`), largeur réglée par la poignée du bord gauche (minimum : la rangée d'onglets) et gardée dans `overlay.settings_width`. Inséré par `_load_html`. |
@@ -187,7 +191,7 @@ uexinfo/                         (racine du dépôt)
 | `rules/stock.py` | Quantités achetables/vendables selon le statut de stock UEX (D1, D5). |
 | `rules/risk.py` | Risque de ne pas écouler au terminal de vente, demi-vie 1 h (D2). |
 | `rules/route_plan.py` | Chemin le plus rapide pour des livraisons : charger avant de livrer, soute jamais dépassée, temps = vol quantique + temps fixe par arrêt + manutention (8 SCU / 25 s) ; un lieu peut revenir ; ordre de chargement. |
-| `rules/cargo_lot.py` | Meilleur lot de contrats de transport pour une soute : gain maximal, SCU ≤ capacité, plafond de lieux de livraison distincts, 10 contrats au plus (jeu), taille des caisses (sac à dos par groupe de destinations). |
+| `rules/cargo_lot.py` | Meilleur lot de contrats de transport pour une soute : gain maximal, SCU ≤ capacité, plafond de lieux de livraison distincts, 10 contrats au plus (jeu), taille des caisses (sac à dos par groupe de destinations) ; offres gardées ou exclues par le joueur. |
 | `rules/version.py` | Versions SC et changements d'univers (D3). |
 | `rules/scan_match.py` | Quel terminal homonyme a été scanné (Pyro Gateway côté Stanton ou Nyx). |
 
@@ -206,6 +210,18 @@ uexinfo/                         (racine du dépôt)
 | `gamelog/reader.py` | Ancien suivi incrémental, utilisé par le serveur overlay ; codes de lieu appris par zone (`game_log_zone_codes.json`). |
 | `gamelog/wallet.py` | Mouvements d'argent lus dans le Game.log (récompenses, amendes, achats et ventes non refusés, achats d'objets), solde estimé depuis la dernière lecture à l'écran, gain de la session (pur). |
 | `gamelog/presence.py` | Arrivée, hangar ou pad attribué, posé, départ d'une station, d'une ville ou d'un avant-poste, mort et réveil, déduits des événements (zone `Landing`) ; dans l'overlay, la position suit l'arrivée et le réveil (`[gamelog] position`) (pur). |
+
+### Télémétrie du jeu — `telemetry/`
+
+| Fichier | Rôle |
+|---|---|
+| `telemetry/__init__.py` | Présentation : flux gRPC local du jeu (127.0.0.1:2942), lecture seule, phrase secrète relue dans le profil du jeu et jamais affichée. |
+| `telemetry/client.py` | Fil d'arrière-plan qui suit `TelemetryStream` (seul appel fait au jeu), se reconnecte, garde la dernière trame ; `ensure_client(ctx)` → `ctx.telemetry` ; réglage `[gamelog] telemetry`. |
+| `telemetry/snapshot.py` | Trame → dictionnaire : lieu, juridiction, oxygène, air respirable, solde, contrat suivi, saut quantique, événements (pur). |
+| `telemetry/proto/__init__.py` | Origine du schéma (SDK officiel CIG sc-5.0.4, somme SHA-256), commande de génération, changement fait à la main. |
+| `telemetry/proto/api.proto`, `types.proto` | Schéma officiel `sc.game.telemetry.v1`, copié sans changement du SDK. |
+| `telemetry/proto/api_pb2.py`, `types_pb2.py` | Code Python généré depuis le schéma (protobuf 6.33). |
+| `telemetry/proto/LICENSE.txt` | Star Citizen Developer Terms and Licence, à garder avec le schéma et le code généré. |
 
 ### OCR et SC-Datarunner — `ocr/`
 
@@ -265,6 +281,8 @@ Lancer : `pytest` (536 tests réussis au 2026-12-20).
 | `test_config_cache_clear.py` | `/config cache clear <type>` n'efface qu'un type à la fois. |
 | `test_dashboard.py` | Fonctions du tableau de bord `/voyage tb`. |
 | `test_overlay_auth.py` | Serveur WebSocket : connexion refusée (403) sans le jeton ; `open_file` limité aux images existantes. |
+| `test_contracts_window.py` | Fenêtre Contrats (offres fictives) : état envoyé à la page, offres gardées ou exclues du lot, chemin d'un contrat pris, commandes permises et refusées, session WebSocket réelle (état reçu, clic relayé à la fenêtre principale). |
+| `test_telemetry.py` | Télémétrie (trames fictives, sans réseau) : lieu, vitals, saut quantique, contrat suivi gardé par révision, événements, phrase secrète lue dans le profil et jamais montrée, commande `/game telemetrie`. |
 | `test_settings_form.py` | Réglages en formulaire : chaque champ s'enregistre par sa commande, valeurs non permises refusées, actions sur la flotte. |
 | `test_menus.py` | Catalogue du mode souris : chaque bouton vise une commande et une sous-commande connues. |
 | `test_voyage_manager.py` | `VoyageManager` : gestion des étapes. |
@@ -291,7 +309,7 @@ Lancer : `pytest` (536 tests réussis au 2026-12-20).
 | `ocr/test_engine_paths.py` | Ordre de recherche de Tesseract. |
 | `rules/test_stock.py` | D1 : quantités selon le statut de stock. |
 | `rules/test_risk.py` | D2 : risque de stock, demi-vie 1 h. |
-| `rules/test_cargo_lot.py` | Meilleur lot sur les offres du 05/11 : soute pleine, petite soute, limite de 10, caisses trop grandes, SCU inconnus. |
+| `rules/test_cargo_lot.py` | Meilleur lot sur les offres du 05/11 : soute pleine, petite soute, limite de 10, caisses trop grandes, SCU inconnus, offres gardées ou exclues. |
 | `rules/test_route_plan.py` | Chemin sur des lieux fictifs alignés : collecte avant livraison, temps des arrêts, soute en deux allers, lieu repris, cargaison à bord, lieu d'arrivée, écartées, trajet inconnu. |
 | `rules/test_lot_command.py` | `/mission offres lot` s'affiche (balisage des couleurs, titres à crochets « [TARGET] »), avec et sans limite de destinations. |
 | `rules/test_version.py` | D3 : versions et changements d'univers. |
@@ -391,7 +409,7 @@ Lancer : `pytest` (536 tests réussis au 2026-12-20).
 | `CLAUDE.md` | Consignes pour Claude Code : architecture actuelle, commandes, règles. ✅ |
 | `README.md` | Présentation utilisateur (refonte « overlay uniquement » du 2026-04-17). ⚠️ |
 | `pyproject.toml` | Paquet, dépendances, point d'entrée `uexinfo`, `testpaths = tests`. |
-| `requirements.txt` | Dépendances pour `pip install -r`. |
+| `requirements.txt` | Dépendances pour `pip install -r` (dont `grpcio` et `protobuf` pour la télémétrie). |
 | `.gitignore` | Exclut caches, venv, logs, `extprg/` (sauf exceptions), données utilisateur, fichiers temporaires NFS `.nfs*`. |
 | `.claude/settings.json` | Permissions Claude Code du projet. |
 
@@ -450,3 +468,5 @@ Lancer : `pytest` (536 tests réussis au 2026-12-20).
 - **2026-11-05** (suite) : meilleur lot et plan de test — `rules/cargo_lot.py`, `tests/rules/test_cargo_lot.py`, `docs/PLAN_DE_TEST.md` ajoutés ; version 0.0.1-<commit>.
 - **2026-11-05** (suite) : contrats pris et chemin — `rules/route_plan.py`, `cli/circuit.py`, `tests/rules/test_route_plan.py`, `tests/test_circuit.py` ajoutés.
 - **2026-11-24** : réglages en formulaire — `overlay/settings_form.py`, `overlay/static/settings.js`, `overlay/static/settings.css`, `tests/test_settings_form.py` ; chantier IA — `docs/INSTALL_LLAMA_SERVER.md`, `docs/ai/PLAN_IA.md`, `docs/ai/PROMPT_CLAUDE_CODE` (rangés depuis `uexinfo/docs/`).
+- **2026-12-20** : fenêtre Contrats — `overlay/contracts_view.py`, `overlay/static/contracts.html`, `tests/test_contracts_window.py` ajoutés ; rôle de `rules/cargo_lot.py` étendu (offres gardées ou exclues).
+- **2026-12-21** : télémétrie du jeu — `telemetry/` (`__init__.py`, `client.py`, `snapshot.py`, `proto/` : schéma, code généré, licence) et `tests/test_telemetry.py` ajoutés ; `/game telemetrie`.

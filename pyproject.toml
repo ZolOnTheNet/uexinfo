@@ -21,6 +21,8 @@ dependencies = [
     "pywebview>=5.0",
     "pynput>=1.7",
     "websockets>=12.0",
+    "grpcio>=1.70",
+    "protobuf>=6.33.5",
 ]
 
 [project.scripts]

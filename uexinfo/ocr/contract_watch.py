@@ -146,6 +146,7 @@ class Offer:
     # marchandise, ou la seule collecte de l'offre ; None si on ne sait pas)
     legs: list[dict] = field(default_factory=list)
     mission_id: int | None = None                            # contrat pris : mission enregistrée
+    pin: str = ""                                            # meilleur lot : « in » gardée, « out » exclue (choix du joueur)
 
     @property
     def key(self) -> tuple:
@@ -387,6 +388,11 @@ class OffersBoard:
                         pickups=list(o.pickups), drops=list(o.drops))
                 for o in self.rows(now) if not o.mission_id]
 
+    def pins(self, now: float) -> tuple[set, set]:
+        """(clés des offres gardées dans le lot, clés des offres exclues) par le joueur."""
+        rows = [o for o in self.rows(now) if not o.mission_id]
+        return {o.key for o in rows if o.pin == "in"}, {o.key for o in rows if o.pin == "out"}
+
     def ordered(self, now: float, here: str = "", there: str = "") -> list[Offer]:
         """Offres dans l'ordre du tableau (numéros de `/mission offres prendre N`) : marquées
         ★ ⚑ d'abord, puis la plus payée."""
@@ -424,6 +430,7 @@ class OffersBoard:
                 f" <span class='cmd-btn' data-cmd='/mission offres lot dest 2' title='/mission offres lot dest 2'>≤ 2 dest.</span>"
                 f" <span class='cmd-btn' data-cmd='/mission offres lot dest 3' title='/mission offres lot dest 3'>≤ 3 dest.</span>"
                 f" <span class='cmd-btn' data-cmd='/mission offres vider' title='/mission offres vider'>Vider</span>"
+                f" <span class='cmd-btn' data-cmd='/mission fenetre' title='/mission fenetre : offres, lot et chemin dans une fenêtre à part'>Fenêtre</span>"
                 + (f"<div class='dim'>{' · '.join(legend)}</div>" if legend else "") + "</div>")
         if not rows:
             return head
@@ -437,7 +444,9 @@ class OffersBoard:
             at_here, to_there = marks[id(o)]
             title = (("<span class='mark-here' title='collecte à ta position'>★</span> " if at_here else "")
                      + ("<span class='mark-there' title='livre à ta destination'>⚑</span> " if to_there else "")
-                     + html.escape(o.title) + (" <b class='bp'>[BP]</b>" if o.blueprint else ""))
+                     + html.escape(o.title) + (" <b class='bp'>[BP]</b>" if o.blueprint else "")
+                     + (" <span title='gardée dans le lot'>📌</span>" if o.pin == "in" else
+                        " <span class='dim' title='exclue du lot'>✖</span>" if o.pin == "out" else ""))
             if o.xp:
                 title += f" <span class='dim'>{o.xp} XP</span>"
             if not o.recognized:

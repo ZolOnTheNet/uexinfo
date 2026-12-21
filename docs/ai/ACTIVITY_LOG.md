@@ -825,3 +825,35 @@ Surveillance live faite avec un script temporaire (hors dépôt). Corrections : 
 - Titres : tous les paliers d'XP retirés.
 - GAMELOG_SPEC : section Alpha 5.0 et lignes encore à exploiter (destructions, partage, virements, équipage, livraisons faites).
 - 536 tests réussis ; pas encore essayé en jeu.
+
+## 2026-12-20 — fenêtre Contrats, télémétrie activée
+
+**Demandé :** « ajoute la ligne et commence la fenêtre Contrats » (télémétrie du jeu introuvable dans les options ; fenêtre Contrats validée le 2026-11-05 : fenêtre séparée, onglets Offres, Lot, Chemin).
+
+**Télémétrie :** l'option est dans Options › « Comms, FOIP, VR & Head Tracking » › Game Telemetry ; la traduction française installée (15/11) n'a pas son texte. Ligne `server.game.telemetry.enabled = 1` ajoutée au `user.cfg` du jeu avec l'accord du joueur (copie : `user.cfg.uexinfo-bak`). À vérifier au prochain lancement : « Local services server is running on 127.0.0.1:2942 » dans le Game.log.
+
+**Fait :**
+- `/mission fenetre [offres|lot|chemin|fermer]` (bouton « Fenêtre » de l'encart, thème Missions) : fenêtre PyWebView à part, déplaçable, toujours devant ; place gardée (`overlay.contracts_*`), rouverte au lancement si elle l'était.
+- Onglets : Offres (mêmes numéros que `/mission offres prendre N`, tri par colonne, détail au clic, case du lot ☐ 📌 ✖, Pris), Lot (comme `/mission offres lot`, Exclure / Garder / Rendre au calcul), Chemin (comme `/mission route`, Arrêt fait, Finir à la destination, contrats pris) ; vaisseau et plafond de destinations.
+- Chaque clic est une commande exécutée par la fenêtre principale (`run_cmd`), notée au journal ; commandes permises seulement (`contracts_view.allowed`).
+- Nouvelles commandes `/mission offres garder|exclure|auto N` ; `best_lot` prend les offres gardées d'abord, exclut les autres (`rules/cargo_lot.py`) ; calcul du lot mis en commun (`mission.lot_for`).
+- 573 tests réussis ; rendu des trois onglets vérifié en capture (Edge sans affichage, données fictives). Pas encore essayé dans l'overlay ni en jeu.
+
+
+## 2026-12-20 — un contrat par destination (bug 5.0 de l'ascenseur de fret)
+
+**Demandé :** « ajoute le réglage un contrat par destination ». Livraison refusée à Everus Harbor (fer et stims depuis Lorville, deux ascenseurs) : « Your current selection includes contracted resources that can't be accepted » ; Game.log : `Failed_NonMissionItems` puis `Failed_FreightEntitiesMismatch`. Bug connu : Issue Council STARC-226529 (« Freight elevators not accepting contracted cargo »), déclenché par plusieurs contrats de transport vers la même destination ; un seul contrat passe. Les notes de version 5.0 le donnaient pour corrigé.
+
+**Fait :**
+- `rules/cargo_lot.best_lot(..., one_per_destination, busy)` : deux contrats du lot ne livrent jamais le même lieu (`place_key`), ni un lieu où va déjà un contrat pris ; sac à dos par groupes (une offre au plus par lieu), offres à plusieurs destinations essayées par ensembles sans lieu commun ; raisons des offres écartées.
+- Réglage `[contracts] lot_one_per_destination` (**on par défaut** — change le meilleur lot proposé jusqu'ici, signalé au joueur) : `/config`, formulaire des réglages (Commerce), bouton « 1 contrat/lieu » de la fenêtre Contrats ; lieux des contrats pris : `circuit.busy_destinations`. Ligne de rappel sous `/mission offres lot`. Aide et complétion à jour ; plan de test 4c.10.
+- 582 tests réussis ; pas encore essayé dans l'overlay ni en jeu. À remettre à off quand CIG aura corrigé STARC-226529.
+
+## 2026-12-21 — main — télémétrie du jeu (lecture seule)
+- pip (pas uv) : `grpcio` 1.86.1 et `grpcio-reflection` installés dans le Python 3.12. protobuf était passé en 7.x et cassait `opentelemetry-proto` : ramené à 6.33.6, `grpcio-reflection` en 1.81.2. Ajoutés à `pyproject.toml`/`requirements.txt` : `grpcio>=1.70`, `protobuf>=6.33.5`.
+- Le jeu ne publie pas la réflexion gRPC (UNIMPLEMENTED). Schéma tiré du SDK officiel CIG sc-5.0.4 (GitHub cig-oss, SHA-256 vérifiée), code Python généré dans un venv jetable (grpcio-tools 1.81.2). Licence : Star Citizen Developer Terms (gratuit, non commercial, Star Citizen seulement), copiée dans `telemetry/proto/LICENSE.txt`.
+- Phrase secrète : `GameTelemetryPassphrase` dans `user/client/0/Profiles/default/attributes.xml`, relue à chaque connexion, jamais affichée.
+- Nouveau `uexinfo/telemetry/` (client en fil d'arrière-plan, `snapshot` pur), `/game telemetrie [on|off]`, bouton Jeu › Télémétrie, réglage `gamelog.telemetry` (on par défaut, formulaire Scan › Game.log). Seul appel : `TelemetryStream`, jamais `TriggerGameAction`.
+- Essai réel (jeu lancé) : lieu Stanton › Hurston › Everus Harbor (id `RR_HUR_LEO`, même code que le Game.log), solde, oxygène, air respirable, contrat suivi et son objectif lus.
+- Tests : 594 passent (`tests/test_telemetry.py`, 10 nouveaux). Pas encore essayé dans l'overlay relancé.
+- Suite : alerte casque (`breathable` faux + oxygène qui baisse, visible fenêtre cachée), position automatique par l'id du lieu, contrat suivi relié aux contrats pris.

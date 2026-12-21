@@ -16,6 +16,7 @@ from uexinfo.models.mission import Mission, MissionObjective
 _SUBS = frozenset({
     "list", "add", "edit", "remove", "scan", "view", "+", "offres", "offers",
     "clear", "vider", "effacer", "lieux", "places", "route", "chemin", "pris", "taken",
+    "fenetre", "fenêtre", "window",
     # alias français
     "liste", "ajouter", "modifier", "supprimer", "voir",
 })
@@ -73,6 +74,25 @@ def cmd_mission(args: list[str], ctx) -> None:
 
     elif sub in ("pris", "taken"):
         _cmd_taken(ctx)
+
+    elif sub in ("fenetre", "fenêtre", "window"):
+        _cmd_window(args[1:], ctx)
+
+
+_WINDOW_TABS = {"offres": "offres", "offers": "offres", "lot": "lot", "chemin": "chemin", "route": "chemin"}
+
+
+def _cmd_window(args: list[str], ctx) -> None:
+    """/mission fenetre [offres|lot|chemin|fermer] — fenêtre Contrats, séparée et déplaçable."""
+    control = getattr(ctx, "contracts_window", None)
+    if control is None:
+        print_warn("Fenêtre Contrats disponible seulement dans l'overlay.")
+        return
+    word = args[0].lower() if args else ""
+    if word in ("fermer", "close"):
+        print_ok(control(close=True))
+    else:
+        print_ok(control(_WINDOW_TABS.get(word, "")))
 
 
 # ── Lieux à préciser (D11) ────────────────────────────────────────────────────
@@ -1156,26 +1176,33 @@ def _ship_hold(ctx) -> tuple[int, int | None, str]:
     return int(ship.scu or 0), (max(sizes) if sizes else None), ship.name
 
 
-def _cmd_offers_lot(args: list[str], ctx) -> None:
-    """/mission offres lot [scu] [dest N] — offres qui rapportent le plus en tenant dans la soute,
-    N lieux de livraison distincts au plus (`[contracts] lot_destinations` par défaut, 0 = sans limite)."""
+def lot_for(ctx, args: list[str] = ()) -> dict:
+    """Meilleur lot des offres lues, pour la commande et la fenêtre Contrats.
+
+    `args` : `[scu] [dest N] [max N]` de `/mission offres lot`. Renvoie un dict : `lot` (None si
+    rien à calculer), `capacity`, `max_box`, `ship`, `max_dest`, `one_per_dest`, `busy`,
+    `forced`, `excluded`, `error`.
+
+    Un contrat par destination (`[contracts] lot_one_per_destination`, on par défaut) : contourne
+    le bug Alpha 5.0 STARC-226529 (ascenseur de fret qui refuse tout quand plusieurs contrats
+    livrent le même lieu) ; les lieux des contrats déjà pris comptent.
+    """
     import time
-    from rich.table import Table
+    from uexinfo.cli import circuit
     from uexinfo.rules.cargo_lot import MAX_CONTRACTS, best_lot
 
-    board = getattr(ctx, "offers_board", None)
-    items = board.lot_items(time.time()) if board is not None else []
-    if not items:
-        print_warn("Aucune offre lue : lance le mode scan (bouton Scan Mis.) et ouvre les offres "
-                   "dans Contrats (onglet OFFERS).")
-        return
+    board = circuit.board(ctx)
+    now = time.time()
+    items = board.lot_items(now)
     capacity, max_box, ship = _ship_hold(ctx)
     max_count = MAX_CONTRACTS
     try:
         max_dest = int(ctx.cfg.get("contracts", {}).get("lot_destinations", 0) or 0)
     except (TypeError, ValueError):
         max_dest = 0
-    words = [a.lower() for a in args]
+    one = one_per_destination(ctx)
+    busy = circuit.busy_destinations(ctx) if one else []
+    words = [str(a).lower() for a in args]
     for i, w in enumerate(words):
         if w.isdigit() and (i == 0 or words[i - 1] not in ("dest", "max")):
             capacity, max_box, ship = int(w), None, ""
@@ -1183,16 +1210,43 @@ def _cmd_offers_lot(args: list[str], ctx) -> None:
             max_dest = int(words[i + 1])
         elif w == "max" and i + 1 < len(words) and words[i + 1].isdigit():
             max_count = int(words[i + 1])
-    if not capacity:
-        print_warn("Soute inconnue : choisis ton vaisseau (V: en bas) ou donne les SCU : /mission offres lot 96")
-        return
+    forced, excluded = board.pins(now)
+    out = {"lot": None, "capacity": capacity, "max_box": max_box, "ship": ship, "max_dest": max_dest,
+           "one_per_dest": one, "busy": busy, "forced": forced, "excluded": excluded, "error": ""}
+    if not items:
+        out["error"] = ("Aucune offre lue : lance le mode scan (bouton Scan Mis.) et ouvre les offres "
+                        "dans Contrats (onglet OFFERS).")
+    elif not capacity:
+        out["error"] = ("Soute inconnue : choisis ton vaisseau (V: en bas) ou donne les SCU : "
+                        "/mission offres lot 96")
+    else:
+        out["lot"] = best_lot(items, capacity, max_count, max_box, max_dest or None, forced, excluded,
+                              one_per_destination=one, busy=busy)
+    return out
 
-    lot = best_lot(items, capacity, max_count, max_box, max_dest or None)
+
+def one_per_destination(ctx) -> bool:
+    """Réglage `[contracts] lot_one_per_destination` (on par défaut)."""
+    v = str((ctx.cfg.get("contracts") or {}).get("lot_one_per_destination", "on")).strip().lower()
+    return v not in ("off", "0", "false", "non", "no")
+
+
+def _cmd_offers_lot(args: list[str], ctx) -> None:
+    """/mission offres lot [scu] [dest N] — offres qui rapportent le plus en tenant dans la soute,
+    N lieux de livraison distincts au plus (`[contracts] lot_destinations` par défaut, 0 = sans limite)."""
+    from rich.table import Table
+
+    res = lot_for(ctx, args)
+    if res["error"]:
+        print_warn(res["error"])
+        return
+    lot, capacity, max_box, ship, max_dest = (res[k] for k in ("lot", "capacity", "max_box", "ship", "max_dest"))
     fmt = lambda n: f"{n:,}".replace(",", " ")
     where = f"{ship} — " if ship else ""
     console.print(f"[bold]Meilleur lot[/bold] [{C.DIM}]({where}soute {capacity} SCU"
                   + (f", caisses ≤ {max_box} SCU" if max_box else "")
                   + (f", {max_dest} destination(s) au plus" if max_dest else ", destinations sans limite")
+                  + (", un contrat par destination" if res["one_per_dest"] else "")
                   + f")[/{C.DIM}]")
     if not lot.items:
         print_warn("Aucune offre ne tient dans la soute.")
@@ -1204,7 +1258,8 @@ def _cmd_offers_lot(args: list[str], ctx) -> None:
         for it in lot.items:
             scu = f"{it.scu}" if it.exact else f"≤ {it.scu}"
             route = (", ".join(it.pickups) or "?") + " → " + (", ".join(it.drops) or "?")
-            t.add_row(it.title, fmt(it.reward), scu, fmt(round(it.per_scu)),
+            title = it.title + (" 📌" if it.key in res["forced"] else "")
+            t.add_row(title, fmt(it.reward), scu, fmt(round(it.per_scu)),
                       str(it.container or ""), route if (it.pickups or it.drops) else f"[{C.DIM}]détail non lu[/{C.DIM}]")
         console.print(t)
         free = capacity - lot.scu
@@ -1218,10 +1273,47 @@ def _cmd_offers_lot(args: list[str], ctx) -> None:
         if lot.estimated:
             console.print(f"[{C.DIM}]≤ : SCU estimés au plus haut (catalogue) — clique l'offre en jeu pour "
                           f"lire sa cargaison exacte.[/{C.DIM}]")
+        if res["one_per_dest"]:
+            console.print(f"[{C.DIM}]Un contrat par destination : contourne le bug 5.0 de l'ascenseur de fret "
+                          f"(STARC-226529) — /config contracts.lot_one_per_destination off pour l'enlever[/{C.DIM}]")
+        if res["forced"]:
+            console.print(f"[{C.DIM}]📌 gardée par toi (/mission offres auto N pour rendre le choix au calcul)[/{C.DIM}]")
     if lot.left_out:
         console.print(f"[{C.DIM}]Écartées :[/{C.DIM}]")
         for it, why in lot.left_out:
             console.print(f"[{C.DIM}]  · {it.title} ({fmt(it.reward) if it.reward else '?'}) — {why}[/{C.DIM}]")
+
+
+_PIN_WORDS = {"garder": "in", "keep": "in", "exclure": "out", "exclude": "out", "auto": ""}
+
+
+def _cmd_offers_pin(word: str, args: list[str], ctx) -> None:
+    """/mission offres garder|exclure|auto <N…> — offre gardée dans le meilleur lot, exclue, ou
+    rendue au calcul (numéros du tableau des offres)."""
+    import time as _time
+    from uexinfo.cli import circuit
+    board = circuit.board(ctx)
+    rows = board.ordered(_time.time(), *player_places(ctx))
+    nums = _parse_selection(",".join(args), len(rows)) if args else []
+    if not nums:
+        print_warn(f"Numéro de l'offre (colonne N° du tableau) : /mission offres {word} 3")
+        return
+    pin = _PIN_WORDS[word]
+    done = []
+    for i in nums:
+        o = rows[i]
+        if o.mission_id:
+            print_warn(f"Offre {i + 1} ({o.title}) déjà prise : hors du lot")
+            continue
+        o.pin = pin
+        done.append(f"{i + 1} {o.title}")
+    board.save()
+    if done:
+        what = {"in": "gardée(s) dans le lot", "out": "exclue(s) du lot", "": "rendue(s) au calcul"}[pin]
+        print_ok(f"Offre(s) {what} : " + " · ".join(done))
+    send = getattr(ctx, "_overlay_send_fn", None)
+    if send is not None:
+        send({"type": "offers", "html": board.html(_time.time(), *player_places(ctx))})
 
 
 def _cmd_offers_take(args: list[str], ctx) -> None:
@@ -1394,6 +1486,10 @@ def _cmd_offers(args: list[str], ctx) -> None:
         _cmd_offers_take(args[1:], ctx)
         return
 
+    if args and args[0].lower() in _PIN_WORDS:
+        _cmd_offers_pin(args[0].lower(), args[1:], ctx)
+        return
+
     if args and args[0].lower() in ("vider", "clear"):
         board = getattr(ctx, "offers_board", None)
         n = board.clear() if board is not None else 0
@@ -1509,6 +1605,8 @@ def _show_help() -> None:
         ("offres prendre N", "Contrat n° N accepté en jeu → chemin (bouton « Pris »)"),
         ("route [suivant|fin]", "Chemin le plus rapide pour livrer les contrats pris (aide : /help mission route)"),
         ("pris",             "Contrats pris et leur avancement"),
+        ("fenetre [offres|lot|chemin|fermer]", "Fenêtre Contrats séparée : offres, meilleur lot, chemin"),
+        ("offres garder|exclure|auto N", "Offre n° N gardée dans le meilleur lot, exclue, ou rendue au calcul"),
     ]
     for cmd, desc in lines:
         console.print(f"  [bold {C.LABEL}]/mission {cmd:<20}[/bold {C.LABEL}]  [{C.DIM}]{desc}[/{C.DIM}]")

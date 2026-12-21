@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>UEXInfo — Contrats</title>
+<!-- Fenêtre Contrats (uexinfo/overlay/contracts_view.py) : offres, meilleur lot, chemin.
+     Chaque clic est une commande, exécutée par la fenêtre principale (écho, sortie, journal). -->
+<style>
+:root {
+  --bg: #0a0c12; --bg2: #11151f; --bg3: #182030;
+  --accent: #00bcd4; --text: #dde1e7; --dim: #6a7280;
+  --yellow: #ffd600; --green: #4caf50; --red: #ef5350; --orange: #e5a030;
+  --border: rgba(0, 188, 212, 0.22);
+  --font: "Cascadia Code", "Fira Code", "Consolas", monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font: 13px var(--font); }
+body { display: flex; flex-direction: column; overflow: hidden; }
+button, select { font: inherit; color: var(--text); background: var(--bg3); border: 1px solid var(--border);
+  border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #041014; border-color: var(--accent); }
+button.warn { border-color: var(--red); color: var(--red); }
+button:disabled { opacity: .4; cursor: default; }
+
+#head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--bg2); }
+#head .tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 3px 10px; color: var(--dim); }
+#head .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+#head .grow { flex: 1; }
+#scan.on { background: var(--green); border-color: var(--green); color: #0b1a0b; }
+#conn { color: var(--red); font-size: 11px; }
+
+#tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+#tools .lbl { color: var(--dim); }
+#tools .sep { width: 10px; }
+
+#main { flex: 1; overflow: auto; padding: 6px 8px; }
+.pane { display: none; }
+.pane.active { display: block; }
+.dim { color: var(--dim); }
+.warnmsg { color: var(--orange); padding: 6px 0; }
+.ok { color: var(--green); font-weight: bold; }
+.legend { color: var(--dim); margin: 6px 0; }
+.here { color: var(--yellow); }
+.there { color: var(--accent); }
+.bp { color: var(--yellow); font-weight: bold; }
+
+table { border-collapse: collapse; width: 100%; }
+th { color: var(--dim); font-weight: normal; text-align: left; padding: 2px 6px 2px 0; white-space: nowrap;
+  border-bottom: 1px solid var(--border); position: sticky; top: -6px; background: var(--bg); }
+th.sort { cursor: pointer; }
+th.sort:hover { color: var(--text); }
+th.sorted { color: var(--accent); }
+td { padding: 2px 6px 2px 0; vertical-align: top; }
+td.num, th.num { text-align: right; white-space: nowrap; padding-left: 10px; }
+tr.row { cursor: pointer; }
+tr.row:hover td { background: rgba(255, 255, 255, 0.04); }
+tr.mark td { background: rgba(255, 210, 80, 0.07); }
+tr.both td { background: rgba(255, 210, 80, 0.16); font-weight: bold; }
+tr.inlot td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+tr.taken td { opacity: .5; }
+tr.detail td { color: var(--dim); padding-left: 14px; cursor: default; }
+.pin { cursor: pointer; display: inline-block; width: 1.6em; text-align: center; }
+.pin:hover { outline: 1px solid var(--accent); border-radius: 3px; }
+.take { font-size: 11px; padding: 0 6px; }
+
+.summary { margin: 4px 0 8px; }
+.summary b { color: var(--green); }
+.block { margin: 8px 0; }
+.block h4 { color: var(--accent); font-weight: normal; margin-bottom: 3px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+ul.plain { list-style: none; }
+ul.plain li { padding: 1px 0; }
+
+#foot { padding: 3px 8px; border-top: 1px solid var(--border); color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div id="head">
+  <button class="tab" data-tab="offres">Offres</button>
+  <button class="tab" data-tab="lot">Lot</button>
+  <button class="tab" data-tab="chemin">Chemin</button>
+  <span class="grow"></span>
+  <span id="conn" hidden>● déconnecté</span>
+  <button id="scan" title="Mode scan des offres (/mission offres on|off)">Scan</button>
+</div>
+<div id="tools">
+  <span class="lbl">Vaisseau</span>
+  <select id="ship" title="Vaisseau actif : sa soute sert au lot et au chemin (/ship set)"></select>
+  <span id="hold" class="dim"></span>
+  <span class="sep"></span>
+  <span class="lbl">Destinations</span>
+  <button class="dest" data-n="0" title="Sans limite (/config contracts.lot_destinations 0)">∞</button>
+  <button class="dest" data-n="1">1</button>
+  <button class="dest" data-n="2">2</button>
+  <button class="dest" data-n="3">3</button>
+  <button id="one" title="Un contrat par destination : contourne le bug 5.0 de l'ascenseur de fret (STARC-226529) — /config contracts.lot_one_per_destination on|off">1 contrat/lieu</button>
+</div>
+<div id="main">
+  <div class="pane" id="pane-offres"></div>
+  <div class="pane" id="pane-lot"></div>
+  <div class="pane" id="pane-chemin"></div>
+</div>
+<div id="foot">Chaque clic est une commande, visible dans la fenêtre principale.</div>
+
+<script>
+'use strict';
+const PORT = '__WS_PORT__', TOKEN = '__WS_TOKEN__';
+let S = null;                 // dernier état reçu (message « contracts »)
+let tab = '__TAB__';
+let sortKey = 'num', sortDir = 1;
+const open = new Set();       // offres dépliées (titre|montant)
+let ws = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const n = v => v ? Number(v).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ') : '—';
+
+// ── Connexion ────────────────────────────────────────────────────────────────
+function connect() {
+  ws = new WebSocket(`ws://localhost:${PORT}/?t=${encodeURIComponent(TOKEN)}&w=contracts`);
+  ws.onopen = () => { $('conn').hidden = true; };
+  ws.onclose = () => { $('conn').hidden = false; setTimeout(connect, 2000); };
+  ws.onmessage = e => {
+    let msg; try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.type === 'contracts') { S = msg; render(); }
+  };
+}
+function run(cmd) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({type: 'contracts_cmd', text: cmd}));
+  $('foot').textContent = '➜ ' + cmd;
+}
+
+// ── Onglets ──────────────────────────────────────────────────────────────────
+function showTab(name) {
+  if (!['offres', 'lot', 'chemin'].includes(name)) name = 'offres';
+  tab = name;
+  document.querySelectorAll('#head .tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + name));
+  $('tools').style.display = name === 'chemin' ? 'none' : '';
+}
+window.showTab = showTab;   // appelé par uexinfo (/mission fenetre lot)
+document.querySelectorAll('#head .tab').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+// ── Rendu ────────────────────────────────────────────────────────────────────
+function render() {
+  if (!S) return;
+  const offers = S.offers || [], lot = S.lot || {}, route = S.route;
+  const free = offers.filter(o => !o.taken).length;
+  document.querySelector('[data-tab=offres]').textContent = `Offres (${free})`;
+  document.querySelector('[data-tab=lot]').textContent = lot.items ? `Lot (${lot.items.length})` : 'Lot';
+  document.querySelector('[data-tab=chemin]').textContent =
+    route && route.stops ? `Chemin (${route.stops.length})` : 'Chemin';
+  const scan = $('scan');
+  scan.classList.toggle('on', !!S.scan);
+  scan.textContent = S.scan ? 'Scan ●' : 'Scan';
+  scan.title = S.scan ? 'Mode scan des offres en marche — clic : l\'arrêter' : 'Mode scan des offres arrêté — clic : le lancer';
+  // vaisseau et plafond de destinations
+  const sel = $('ship');
+  sel.innerHTML = (S.ship ? '' : '<option value="" selected>— choisir —</option>')
+    + (S.fleet || []).map(f => `<option${f === S.ship ? ' selected' : ''}>${esc(f)}</option>`).join('');
+  $('hold').textContent = lot.capacity ? `soute ${lot.capacity} SCU` + (lot.max_box ? `, caisses ≤ ${lot.max_box}` : '') : 'soute inconnue';
+  document.querySelectorAll('.dest').forEach(b => b.classList.toggle('on', Number(b.dataset.n) === (lot.max_dest || 0)));
+  document.getElementById('one').classList.toggle('on', !!lot.one_per_dest);
+  renderOffers(offers);
+  renderLot(lot);
+  renderRoute(route);
+}
+
+function left(o) {
+  if (!o.expires_at) return '';
+  const m = Math.max(0, Math.floor((o.expires_at - Date.now() / 1000) / 60));
+  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m} min`;
+}
+
+const COLS = [
+  ['pin', 'Lot', ''], ['num', 'N°', 'num'], ['title', 'Offre', ''], ['reward', '¤', 'num'],
+  ['scu_n', 'SCU', 'num'], ['per_scu', '¤/SCU', 'num'], ['container', 'Caisse', 'num'],
+  ['rank', 'Rang', ''], ['expires_at', 'Reste', 'num'], ['dests', 'Dest.', 'num'], ['', '', ''],
+];
+
+function pinCell(o) {
+  if (o.taken) return '<span class="dim" title="contrat pris : hors du lot">—</span>';
+  const [icon, tip] = o.pin === 'in' ? ['📌', 'gardée dans le lot — clic : l\'exclure']
+    : o.pin === 'out' ? ['✖', 'exclue du lot — clic : rendre le choix au calcul']
+    : o.in_lot ? ['▣', 'dans le meilleur lot — clic : la garder quoi qu\'il arrive']
+    : ['☐', 'hors du lot — clic : la garder dans le lot'];
+  const next = o.pin === 'in' ? 'exclure' : o.pin === 'out' ? 'auto' : 'garder';
+  return `<span class="pin" data-cmd="/mission offres ${next} ${o.num}" title="${esc(tip)}">${icon}</span>`;
+}
+
+function renderOffers(offers) {
+  const el = $('pane-offres');
+  if (!offers.length) {
+    el.innerHTML = `<div class="warnmsg">Aucune offre lue. Lance le scan (bouton Scan en haut), ouvre Contrats en jeu
+      (onglet OFFERS) et clique sur les offres.</div>`;
+    return;
+  }
+  const rows = offers.slice().sort((a, b) => {
+    if (!sortKey || sortKey === 'num') return (a.num - b.num) * sortDir;
+    let x = a[sortKey], y = b[sortKey];
+    if (sortKey === 'expires_at') { x = x || Infinity; y = y || Infinity; }
+    if (typeof x === 'string') return x.localeCompare(y) * sortDir;
+    return ((x || 0) - (y || 0)) * sortDir;
+  });
+  let h = '<table><tr>' + COLS.map(([k, t, c]) =>
+    `<th class="${c}${k && k !== 'pin' ? ' sort' : ''}${k === sortKey ? ' sorted' : ''}" data-k="${k}">${t}${k === sortKey ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr>';
+  for (const o of rows) {
+    const id = o.title + '|' + o.reward;
+    const cls = ['row', o.taken ? 'taken' : o.here && o.there ? 'both' : o.here || o.there ? 'mark' : '',
+                 o.in_lot ? 'inlot' : ''].join(' ');
+    let title = (o.here ? '<span class="here" title="collecte à ta position">★</span> ' : '')
+      + (o.there ? '<span class="there" title="livre à ta destination">⚑</span> ' : '')
+      + esc(o.title) + (o.bp ? ' <span class="bp">[BP]</span>' : '') + (o.xp ? ` <span class="dim">${o.xp} XP</span>` : '');
+    if (!o.recognized) title = `<span class="dim">${title} (non reconnu)</span>`;
+    const take = o.taken ? `<span class="dim" title="mission #${o.taken}">✔ pris</span>`
+      : `<button class="take" data-cmd="/mission offres prendre ${o.num}" title="Contrat accepté en jeu : le mettre dans le chemin">Pris</button>`;
+    h += `<tr class="${cls}" data-id="${esc(id)}"><td>${pinCell(o)}</td><td class="num dim">${o.num}</td><td>${title}</td>`
+      + `<td class="num">${n(o.reward)}</td><td class="num">${o.exact ? esc(o.scu) : (o.scu ? '≤ ' + esc(o.scu) : '—')}</td>`
+      + `<td class="num">${n(o.per_scu)}</td><td class="num">${o.container || ''}</td><td>${esc(o.rank)}</td>`
+      + `<td class="num">${left(o)}</td><td class="num">${o.dests || '?'}</td><td>${take}</td></tr>`;
+    if (open.has(id)) {
+      const lines = (o.objectives || []).map(l => '↳ ' + esc(l));
+      if (!lines.length) lines.push('détail non lu : clique l\'offre en jeu pendant le scan');
+      if (o.why) lines.push('lot : ' + esc(o.why));
+      h += `<tr class="detail"><td></td><td></td><td colspan="9">${lines.join('<br>')}</td></tr>`;
+    }
+  }
+  h += '</table>';
+  const leg = [];
+  if (S.here) leg.push(`<span class="here">★</span> collecte à ${esc(S.here)}`);
+  if (S.there) leg.push(`<span class="there">⚑</span> livraison à ${esc(S.there)}`);
+  h += `<div class="legend">${leg.join(' · ')}${leg.length ? ' · ' : ''}▣ dans le meilleur lot · 📌 gardée · ✖ exclue · clic sur une ligne : son détail</div>`;
+  h += `<div class="actions"><button id="clear" class="warn" title="/mission offres vider">Vider les offres</button>
+        <button data-cmd="/mission offres" title="Tableau des offres dans la fenêtre principale">Dans la console</button></div>`;
+  el.innerHTML = h;
+}
+
+function renderLot(lot) {
+  const el = $('pane-lot');
+  if (lot.error) { el.innerHTML = `<div class="warnmsg">${esc(lot.error)}</div>`; return; }
+  if (!lot.items) { el.innerHTML = '<div class="dim">Pas de lot.</div>'; return; }
+  let h = '';
+  if (!lot.items.length) h += '<div class="warnmsg">Aucune offre ne tient dans la soute.</div>';
+  else {
+    h += `<div class="summary">${lot.items.length} contrat(s) · <b>${n(lot.reward)} ¤</b> · `
+      + `${lot.estimated ? '≤ ' : ''}${lot.scu} / ${lot.capacity} SCU (${lot.capacity - lot.scu} libres) · `
+      + `${lot.destinations.length} destination(s)${lot.max_dest ? ` (≤ ${lot.max_dest})` : ''}`
+      + `${lot.one_per_dest ? ', un contrat par destination' : ''}</div>`;
+    h += '<table><tr><th></th><th class="num">N°</th><th>Contrat</th><th class="num">¤</th><th class="num">SCU</th>'
+      + '<th class="num">¤/SCU</th><th class="num">Caisse</th><th>Collecte → livraisons</th><th></th></tr>';
+    for (const it of lot.items) {
+      const way = it.pickups.length || it.drops.length
+        ? esc((it.pickups.join(', ') || '?') + ' → ' + (it.drops.join(', ') || '?')) : '<span class="dim">détail non lu</span>';
+      h += `<tr><td>${it.kept ? '📌' : ''}</td><td class="num dim">${it.num || ''}</td><td>${esc(it.title)}</td>`
+        + `<td class="num">${n(it.reward)}</td><td class="num">${it.exact ? '' : '≤ '}${it.scu}</td>`
+        + `<td class="num">${n(it.per_scu)}</td><td class="num">${it.container || ''}</td><td>${way}</td>`
+        + `<td>${it.num ? `<button class="take" data-cmd="/mission offres exclure ${it.num}" title="La retirer du lot">Exclure</button>` : ''}</td></tr>`;
+    }
+    h += '</table>';
+    h += `<div class="block"><h4>Destinations</h4>${esc(lot.destinations.join(' · '))}</div>`;
+    if (lot.pickups.length > 1) h += `<div class="block"><h4>Collectes</h4>${esc(lot.pickups.join(' · '))}</div>`;
+    if (lot.estimated) h += '<div class="dim">≤ : SCU estimés au plus haut (catalogue) — clique l\'offre en jeu pour lire sa cargaison exacte.</div>';
+  }
+  if ((lot.left_out || []).length) {
+    h += '<div class="block"><h4>Écartées</h4><table>';
+    for (const it of lot.left_out) {
+      const btn = !it.num ? '' : it.why === 'exclue par toi'
+        ? `<button class="take" data-cmd="/mission offres auto ${it.num}">Rendre au calcul</button>`
+        : `<button class="take" data-cmd="/mission offres garder ${it.num}" title="La garder dans le lot">Garder</button>`;
+      h += `<tr><td class="num dim">${it.num || ''}</td><td>${esc(it.title)}</td><td class="num dim">${n(it.reward)}</td>`
+        + `<td class="dim">${esc(it.why)}</td><td>${btn}</td></tr>`;
+    }
+    h += '</table></div>';
+  }
+  h += '<div class="actions"><button data-cmd="/mission offres lot" title="/mission offres lot">Dans la console</button></div>';
+  el.innerHTML = h;
+}
+
+function renderRoute(r) {
+  const el = $('pane-chemin');
+  if (!r) {
+    el.innerHTML = `<div class="warnmsg">Pas de chemin : aucun contrat pris. Accepte une offre en jeu
+      (le Game.log la reconnaît) ou clique « Pris » dans l'onglet Offres.</div>`;
+    return;
+  }
+  if (r.error) { el.innerHTML = `<div class="warnmsg">${esc(r.error)}</div>`; return; }
+  let h = `<div class="summary dim">${esc(r.voyage)}${r.ship ? ' · ' + esc(r.ship) : ''}`
+    + (r.capacity ? ` ${r.capacity} SCU` : ' · soute inconnue')
+    + ` · départ ${r.start ? esc(r.start) : 'au premier arrêt (/go pour ta position)'}`
+    + (r.end ? ` · fin ${esc(r.end)}` : '') + '</div>';
+  if (!r.stops.length) h += '<div class="warnmsg">Rien à livrer : contrats sans livraison connue, ou déjà livrés.</div>';
+  else {
+    h += '<table><tr><th class="num">Ét.</th><th>Lieu</th><th class="num">Vol</th><th>Livrer</th><th>Charger</th>'
+      + '<th class="num">Soute</th><th class="num">Arrêt</th></tr>';
+    for (const s of r.stops) {
+      h += `<tr${s.n === 1 ? ' class="mark"' : ''}><td class="num">${s.n}</td><td>${esc(s.node)}</td><td class="num">${esc(s.fly)}</td>`
+        + `<td>${esc(s.unload) || '—'}</td><td>${esc(s.load) || '—'}</td><td class="num">${esc(s.cargo)}</td>`
+        + `<td class="num">${esc(s.handle)}</td></tr>`;
+      if (s.order) h += `<tr class="detail"><td></td><td colspan="6">charger dans l'ordre : ${esc(s.order)} (ce qui est livré en dernier d'abord)</td></tr>`;
+    }
+    h += '</table>';
+    h += `<div class="summary ok" style="margin-top:6px">${esc(r.total)}</div>`;
+  }
+  if (r.notes.length) h += '<ul class="plain dim">' + r.notes.map(t => `<li>· ${esc(t)}</li>`).join('') + '</ul>';
+  h += `<div class="actions">
+      <button data-cmd="/mission route suivant" ${r.stops.length ? '' : 'disabled'} title="Arrêt fait (sinon tout seul à l'arrivée, Game.log)">✔ Arrêt fait, suivant</button>
+      <button data-cmd="/mission route ${r.end_at_dest ? 'libre' : 'fin'}" class="${r.end_at_dest ? 'on' : ''}"
+        title="${r.end_at_dest ? 'Le chemin finit à ta destination — clic : fin libre' : 'Clic : finir le chemin à ta destination (/dest)'}">Finir à la destination</button>
+      <button data-cmd="/mission route">Dans la console</button></div>`;
+  if (r.taken.length) {
+    h += '<div class="block"><h4>Contrats pris</h4><ul class="plain">';
+    for (const m of r.taken) {
+      h += `<li>${m.letter ? `<b>${esc(m.letter)}</b> ` : ''}#${m.id} ${esc(m.name)} <span class="dim">${n(m.reward)} ¤</span></li>`;
+      for (const o of m.objectives) h += `<li class="dim">&nbsp;&nbsp;&nbsp;${esc(o.text)} — ${esc(o.state)}</li>`;
+      if (!m.objectives.length) h += '<li class="dim">&nbsp;&nbsp;&nbsp;livraisons inconnues (détail non lu)</li>';
+    }
+    h += '</ul></div>';
+  }
+  el.innerHTML = h;
+}
+
+// ── Clics ────────────────────────────────────────────────────────────────────
+let clearArmed = 0;
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.id === 'clear') {
+    if (Date.now() - clearArmed < 3000) { run('/mission offres vider'); clearArmed = 0; t.textContent = 'Vider les offres'; }
+    else { clearArmed = Date.now(); t.textContent = 'Vider ? re-clic pour confirmer'; }
+    return;
+  }
+  const cmd = t.closest('[data-cmd]');
+  if (cmd) { run(cmd.dataset.cmd); return; }
+  const th = t.closest('th.sort');
+  if (th) {
+    const k = th.dataset.k;
+    sortDir = sortKey === k ? -sortDir : (k === 'title' || k === 'rank' || k === 'num' || k === 'expires_at' ? 1 : -1);
+    sortKey = k; render(); return;
+  }
+  const row = t.closest('tr.row');
+  if (row) { const id = row.dataset.id; open.has(id) ? open.delete(id) : open.add(id); render(); }
+});
+$('scan').addEventListener('click', () => run(S && S.scan ? '/mission offres off' : '/mission offres on'));
+$('ship').addEventListener('change', e => { if (e.target.value && !e.target.value.includes('"')) run(`/ship set "${e.target.value}"`); });
+document.querySelectorAll('.dest').forEach(b => b.addEventListener('click', () => run(`/config contracts.lot_destinations ${b.dataset.n}`)));
+document.getElementById('one').addEventListener('click', e =>
+  run(`/config contracts.lot_one_per_destination ${e.currentTarget.classList.contains('on') ? 'off' : 'on'}`));
+setInterval(() => { if (S && tab === 'offres') renderOffers(S.offers || []); }, 30000);   // temps restant
+
+showTab(tab);
+connect();
+</script>
+</body>
+</html>

@@ -46,7 +46,8 @@ THEMES: list[dict] = [
         _group("Jeu",
                _run("État", "/game"),
                _run("Suivi en direct", "/game live"),
-               _run("Évènements", "/game events")),
+               _run("Évènements", "/game events"),
+               _run("Télémétrie", "/game telemetrie", "Lieu, oxygène, contrat suivi : lus en direct dans le jeu.")),
         _run("Mes notes", "/note"),
     ]},
     {"id": "trade", "label": "Trade", "short": "Trade", "icon": "$", "kids": [
@@ -63,6 +64,8 @@ THEMES: list[dict] = [
                _run("Tout effacer", "/select clear")),
     ]},
     {"id": "miss", "label": "Missions", "short": "Miss.", "icon": "◎", "kids": [
+        _run("Fenêtre Contrats", "/mission fenetre",
+             "Offres, meilleur lot et chemin dans une fenêtre à part, déplaçable."),
         _run("Mes missions", "/mission list"),
         _run("Scanner les offres (au clic)", "/mission offres on",
              "Ouvre Contrats et clique sur les offres : uexinfo les lit sans capture."),

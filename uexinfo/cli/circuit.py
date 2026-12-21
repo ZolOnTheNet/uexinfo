@@ -84,6 +84,15 @@ def _circuit_missions(ctx, voyage=None) -> list:
     return [m for m in (mm.get(str(i)) for i in v.mission_ids) if m]
 
 
+def busy_destinations(ctx) -> list[str]:
+    """Lieux où livre encore un contrat pris (objectifs du voyage actif pas encore livrés) : la
+    règle « un contrat par destination » du meilleur lot les évite (bug Alpha 5.0 STARC-226529)."""
+    if getattr(ctx, "voyage_manager", None) is None:
+        return []
+    return [o.destination for m in _circuit_missions(ctx) for o in m.objectives
+            if o.destination and o.progress != "delivered"]
+
+
 def _find_mission(ctx, title: str, game_id: str = ""):
     """Contrat du voyage actif : par son identifiant du jeu ; sinon au titre `title`, parmi ceux dont
     l'identifiant n'est pas connu (deux contrats peuvent avoir le même titre). None sans résultat."""

@@ -113,6 +113,7 @@ class OverlayServer:
         self.token = ""               # jeton exigé à la connexion (overlay/auth.py) ; "" = refus de tout
         self._presence = None         # PresenceTracker (gamelog/presence.py), créé à la demande
         self._wallet = None           # WalletTracker (gamelog/wallet.py) : mouvements d'argent
+        self._contracts_clients: set = set()   # pages de la fenêtre Contrats (static/contracts.html)
 
         # ── Sélecteur interactif ──────────────────────────────────────────────
         # Utilisé pour suspendre _exec_sync en attendant la réponse JS.
@@ -192,6 +193,11 @@ class OverlayServer:
         reçus. Une seule commande s'exécute à la fois ; une seconde attend son tour, et
         « cancel » interrompt la commande en cours et vide l'attente.
         """
+        from urllib.parse import parse_qs, urlsplit
+        _path = getattr(getattr(websocket, "request", None), "path", "") or ""
+        if parse_qs(urlsplit(_path).query).get("w", [""])[0] == "contracts":
+            await self._contracts_session(websocket)
+            return
         self._clients.add(websocket)
         _current_cmd: asyncio.Task | None = None
         _recv_task:   asyncio.Task | None = None
@@ -578,6 +584,73 @@ class OverlayServer:
         if first in ("ship", "sh", "player", "p", "config", "c", "auto"):
             from uexinfo.overlay import settings_form as _sf
             await ws.send(json.dumps(_sf.state(self.ctx)))   # formulaire des réglages à jour
+        await self._push_contracts()                          # fenêtre Contrats à jour
+
+    # ── Fenêtre Contrats (overlay/contracts_view.py, static/contracts.html) ──────
+
+    async def _contracts_session(self, ws) -> None:
+        """Session de la fenêtre Contrats : reçoit son état à la connexion et à chaque changement ;
+        ses clics (`contracts_cmd`) sont exécutés par la fenêtre principale, comme un bouton."""
+        self._contracts_clients.add(ws)
+        try:
+            await self._push_contracts(ws)
+            async for raw in ws:
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if msg.get("type") == "contracts_get":
+                    await self._push_contracts(ws)
+                elif msg.get("type") == "contracts_cmd":
+                    await self._contracts_cmd(ws, msg.get("text", ""))
+        except websockets.exceptions.ConnectionClosed:
+            pass
+        finally:
+            self._contracts_clients.discard(ws)
+
+    async def _contracts_cmd(self, ws, text: str) -> None:
+        """Commande d'un clic de la fenêtre Contrats → fenêtre principale (`run_cmd`), qui l'exécute
+        comme un bouton (écho, sortie, journal). Seules les commandes de `contracts_view.allowed`."""
+        from uexinfo.overlay.contracts_view import allowed
+        text = (text or "").strip()
+        if not allowed(text):
+            _applog.warning("fenêtre Contrats : commande refusée %r", text[:200])
+            return
+        _applog.info("commande (fenêtre Contrats) : %s", text)
+        mains = list(self._clients)
+        if mains:
+            await mains[0].send(json.dumps({"type": "run_cmd", "text": text, "src": "fenêtre Contrats"}))
+        else:                                   # pas de fenêtre principale : exécutée ici
+            await self._handle_cmd(ws, text)
+
+    def _contracts_state(self) -> str:
+        """Message `contracts` (JSON) : offres, meilleur lot, chemin."""
+        import time as _t
+        from uexinfo.overlay import contracts_view as _cv
+        watch = getattr(self, "_contract_watch", None)
+        scan = bool(watch is not None and watch.active)
+        return json.dumps(_cv.state(self.ctx, _t.time(), scan), ensure_ascii=False)
+
+    async def _push_contracts(self, only=None) -> None:
+        """Envoie l'état à la fenêtre Contrats (`only`, sinon toutes celles ouvertes)."""
+        targets = [only] if only is not None else list(self._contracts_clients)
+        if not targets or not self.ctx:
+            return
+        try:
+            msg = await asyncio.get_running_loop().run_in_executor(None, self._contracts_state)
+        except Exception as e:
+            _applog.warning("fenêtre Contrats : état non calculé : %s", e)
+            return
+        for w in targets:
+            try:
+                await w.send(msg)
+            except Exception:
+                self._contracts_clients.discard(w)
+
+    def push_contracts_threadsafe(self) -> None:
+        """Depuis un autre thread (lecture des offres) : fenêtre Contrats à jour."""
+        if self._loop and self._contracts_clients:
+            asyncio.run_coroutine_threadsafe(self._push_contracts(), self._loop)
 
     def _exec_sync(self, line: str) -> tuple[str, bool]:
         """Exécute la commande de façon bloquante, retourne (output_ansi_fallback, needs_status).
@@ -2131,7 +2204,10 @@ class OverlayServer:
             if msg:
                 _applog.info("contrat : %s", msg)
                 await self._broadcast_raw(json.dumps({"type": "presence", "kind": "info", "text": msg}))
+        contract_seen = any(ev.kind in ("notification", "mission_end") for ev in events)
         notices = self._presence.feed(events) + self._presence.flush(now)
+        if notices or contract_seen:
+            asyncio.get_running_loop().call_later(0.5, lambda: asyncio.ensure_future(self._push_contracts()))
         if len(self._presence.known_codes) != known:
             save_zone_codes(self._presence.known_codes)
 
@@ -2197,7 +2273,19 @@ class OverlayServer:
         async with websockets.serve(self.handler, host, port, process_request=_check_token):
             asyncio.create_task(self._periodic_status())
             threading.Thread(target=self._start_contract_watch, daemon=True, name="contract-watch-init").start()
+            self._start_telemetry()
             await asyncio.Future()  # tourne indéfiniment
+
+    def _start_telemetry(self) -> None:
+        """Suit la télémétrie du jeu en lecture seule (`ctx.telemetry`) si `[gamelog] telemetry` est on."""
+        if not self.ctx:
+            return
+        try:
+            from uexinfo.telemetry.client import enabled, ensure_client
+            if enabled(self.ctx.cfg):
+                ensure_client(self.ctx)
+        except Exception as exc:  # jamais bloquant pour l'overlay
+            print(f"[overlay] télémétrie : {exc}", flush=True)
 
     def _start_contract_watch(self) -> None:
         """Prépare le mode scan des offres et l'expose aux commandes (`ctx.offers_scan`).
@@ -2263,6 +2351,7 @@ class OverlayServer:
             msg = json.dumps({"type": "presence", "kind": "info",
                               "text": "Mode scan des offres arrêté (20 min sans écran Contrats)."})
             asyncio.run_coroutine_threadsafe(self._broadcast_raw(msg), self._loop)
+            self.push_contracts_threadsafe()
 
     def _on_offers(self, board) -> None:
         """Tableau des offres mis à jour (thread de lecture) → encart de l'overlay."""
@@ -2273,6 +2362,7 @@ class OverlayServer:
         from uexinfo.cli.places import player_places
         msg = json.dumps({"type": "offers", "html": board.html(_t.time(), *player_places(self.ctx))})
         asyncio.run_coroutine_threadsafe(self._broadcast_raw(msg), self._loop)
+        self.push_contracts_threadsafe()
 
     def start_background(self, host: str = "localhost", port: int = 8090) -> None:
         """Lance le serveur WebSocket dans un thread daemon."""

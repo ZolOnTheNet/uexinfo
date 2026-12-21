@@ -1738,6 +1738,7 @@ function dispatch(msg) {
     case 'presence':         appendSystem(msg.text, (msg.kind === 'death' || msg.kind === 'disconnect') ? 'var(--red)' : msg.kind === 'departure' ? 'var(--warn, #e5a030)' : 'var(--accent, #4fc3f7)'); break;
     case 'shard_changed': showShardChanged(msg.new, msg.old); break;
     case 'offers':        showOffers(msg.html); break;
+    case 'run_cmd':       sendCmd(msg.text, true, msg.src || 'fenêtre Contrats'); break;   // clic de la fenêtre Contrats
     case 'status':      updateStatus(msg); break;
     case 'completions': showComps(msg.items, msg.common_prefix || ''); break;
     case 'hint':        elHint.textContent = msg.text; break;
